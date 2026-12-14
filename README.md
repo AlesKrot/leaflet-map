@@ -211,41 +211,21 @@ Documentation
 
 Project Status
 
-Status: Initial setup
+Status: interactive UI foundation implemented.
 
-The project repository and development environment have been created.
+Implemented in this milestone:
 
-Implementation of the geoportal functionality is the next development milestone.
+* React-Leaflet map centered on a Poland overview.
+* OpenStreetMap and OpenTopoMap raster basemaps with visible attribution and a layer switcher.
+* Leaflet fullscreen control plugin.
+* Responsive park directory with search and park-detail/route-detail states.
+* Static registry of the 23 national parks. Tatra route names are interface examples; route statistics are intentionally blank.
 
-# React + TypeScript + Vite
+Still to integrate:
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+* Landscape-park GeoJSON: the provided `parki_krajobrazowe.geojson` duplicates the supplied national-park geometries and contains no landscape-park names, so it is not shown as landscape parks.
+* Real trail geometry, route statistics and elevation profiles.
+* Railway data and timetable search.
+* A supported 3D terrain implementation and GitHub Pages deployment workflow.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+OpenStreetMap's public tile service is best-effort and has a usage policy; do not bulk-download tiles. OpenTopoMap requires its own attribution and CC-BY-SA notice. Review each provider's terms before production traffic.
