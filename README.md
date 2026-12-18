@@ -98,6 +98,8 @@ Potential data categories:
 
 All external data sources must be evaluated for availability, accuracy, licensing, and attribution requirements before integration.
 
+Railway infrastructure and station locations are included as compressed GeoJSON in `public/data/`. Track geometries come from the supplied railway GeoJSON and are clipped to Poland's state boundary. Station and stop locations come from the supplied `stations.geojson`; inactive and historic points are omitted. The source features include OpenStreetMap IDs and are credited to [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the ODbL.
+
 The use of data from mapa-turystyczna.pl is subject to verification of its API availability and licensing conditions.
 
 Development Roadmap
@@ -217,6 +219,7 @@ Implemented in this milestone:
 
 * React-Leaflet map centered on a Poland overview.
 * OpenStreetMap and OpenTopoMap raster basemaps with visible attribution and a layer switcher.
+* Switchable railway-line and station layers; station names appear on hover.
 * Leaflet fullscreen control plugin.
 * Responsive park directory with search and park-detail/route-detail states.
 * Static registry of the 23 national parks. Tatra route names are interface examples; route statistics are intentionally blank.
@@ -225,7 +228,7 @@ Still to integrate:
 
 * Landscape-park GeoJSON: the provided `parki_krajobrazowe.geojson` duplicates the supplied national-park geometries and contains no landscape-park names, so it is not shown as landscape parks.
 * Real trail geometry, route statistics and elevation profiles.
-* Railway data and timetable search.
+* Timetable search, train options and ticket prices.
 * A supported 3D terrain implementation and GitHub Pages deployment workflow.
 
 OpenStreetMap's public tile service is best-effort and has a usage policy; do not bulk-download tiles. OpenTopoMap requires its own attribution and CC-BY-SA notice. Review each provider's terms before production traffic.

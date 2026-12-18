@@ -4,6 +4,8 @@ import L from 'leaflet'
 import { MapContainer, ZoomControl, useMap } from 'react-leaflet'
 import type { ProtectedAreaLayers, ProtectedAreaProperties } from '../../../infrastructure/data/protectedAreas'
 import { loadProtectedAreas } from '../../../infrastructure/data/protectedAreas'
+import { getHikingRouteColour, loadHikingRoutes, parseHikingRouteTags } from '../../../infrastructure/data/hikingRoutes'
+import { keepStationsNearTracks, loadRailwayStations, loadRailwayTracks } from '../../../infrastructure/data/railway'
 import { FullScreen } from 'leaflet.fullscreen'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.fullscreen/dist/Control.FullScreen.css'
@@ -14,6 +16,8 @@ import '@raruto/leaflet-elevation/dist/leaflet-elevation.css'
 
 const polandOverview: [number, number] = [52.1, 19.4]
 const polandBounds = L.latLngBounds([49, 14.1], [54.9, 24.2])
+const railwayStationsMinZoom = 11
+const hikingRoutesMinZoom = 6
 
 function InitialPolandView() {
   const map = useMap()
@@ -26,6 +30,15 @@ function InitialPolandView() {
     return () => cancelAnimationFrame(frame)
   }, [map])
 
+  return null
+}
+
+function PolandOverviewFocus({ version }: { version: number }) {
+  const map = useMap()
+  useEffect(() => {
+    if (version === 0) return
+    map.flyToBounds(polandBounds, { padding: [28, 28], maxZoom: 6.25, duration: 1.1 })
+  }, [map, version])
   return null
 }
 
@@ -66,6 +79,7 @@ function SelectedParkFocus({
   source,
   mapPoint,
   selectionVersion,
+  onClearSelection,
 }: {
   areas: ProtectedAreaLayers | null
   boundaryId?: string
@@ -75,6 +89,7 @@ function SelectedParkFocus({
   source?: 'directory' | 'map'
   mapPoint?: [number, number]
   selectionVersion: number
+  onClearSelection: () => void
 }) {
   const map = useMap()
 
@@ -95,13 +110,27 @@ function SelectedParkFocus({
     const bounds = L.geoJSON({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: mainPolygon } } as GeoJsonObject).getBounds()
     const content = document.createElement('div')
     content.className = 'park-info-popup'
+    const heading = document.createElement('div')
+    heading.className = 'park-info-popup-heading'
     const title = document.createElement('strong')
     title.textContent = name
+    const close = document.createElement('button')
+    close.type = 'button'
+    close.className = 'park-info-popup-close'
+    close.setAttribute('aria-label', 'Zamknij informacje o parku')
+    close.textContent = '×'
+    close.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      onClearSelection()
+    })
+    heading.append(title, close)
     const kind = document.createElement('span')
     kind.textContent = category === 'national' ? 'Park narodowy' : 'Park krajobrazowy'
     const summary = document.createElement('p')
     summary.textContent = description ?? ''
-    content.append(title, kind, summary)
+    content.append(heading, kind, summary)
+    L.DomEvent.disableClickPropagation(content)
     const popup = L.popup({ autoPan: false, closeButton: false, closeOnClick: false, offset: [0, -8], className: 'park-info-popup-shell' }).setContent(content)
 
     const frame = requestAnimationFrame(() => {
@@ -121,7 +150,7 @@ function SelectedParkFocus({
       cancelAnimationFrame(frame)
       map.closePopup(popup)
     }
-  }, [areas, boundaryId, category, description, map, mapPoint, name, selectionVersion, source])
+  }, [areas, boundaryId, category, description, map, mapPoint, name, onClearSelection, selectionVersion, source])
 
   return null
 }
@@ -129,10 +158,10 @@ function SelectedParkFocus({
 function parkStyle(category: 'national' | 'landscape', selected: boolean, hovered: boolean) {
   return {
     color: selected ? '#183329' : hovered ? '#c5e06b' : category === 'national' ? '#315d4b' : '#866848',
-    weight: selected ? 4.5 : hovered ? 4.5 : category === 'national' ? 2 : 1.7,
+    weight: selected ? 2.6 : hovered ? 3.1 : category === 'national' ? 2 : 1.7,
     opacity: 1,
     fillColor: selected ? (category === 'national' ? '#73a77d' : '#d1b987') : hovered ? '#b5cf62' : category === 'national' ? '#73a77d' : '#d1b987',
-    fillOpacity: selected ? 0.2 : hovered ? 0.42 : category === 'national' ? 0.32 : 0.18,
+    fillOpacity: selected ? 0.17 : hovered ? 0.34 : category === 'national' ? 0.32 : 0.18,
   }
 }
 
@@ -147,6 +176,7 @@ function ParkLayersControl({
   hoveredBoundaryId,
   hoveredCategory,
   onSelectPark,
+  onClearSelection,
 }: {
   areas: ProtectedAreaLayers | null
   selectedBoundaryId?: string
@@ -154,18 +184,32 @@ function ParkLayersControl({
   hoveredBoundaryId?: string
   hoveredCategory?: 'national' | 'landscape'
   onSelectPark: (boundaryId: string, category: 'national' | 'landscape', mapPoint: [number, number]) => void
+  onClearSelection: () => void
 }) {
   const map = useMap()
   const selectionRef = useRef({ selectedBoundaryId, selectedCategory, hoveredBoundaryId, hoveredCategory })
   const onSelectRef = useRef(onSelectPark)
+  const onClearRef = useRef(onClearSelection)
   selectionRef.current = { selectedBoundaryId, selectedCategory, hoveredBoundaryId, hoveredCategory }
   onSelectRef.current = onSelectPark
+  onClearRef.current = onClearSelection
   const layersRef = useRef<{ national: L.GeoJSON; landscape: L.GeoJSON } | null>(null)
+
+  useEffect(() => {
+    if (selectedBoundaryId) map.fire('parkselection')
+  }, [map, selectedBoundaryId, selectedCategory])
 
   useEffect(() => {
     if (!areas) return
 
+    map.createPane('protected-area-pane').style.zIndex = '410'
+    map.createPane('railway-casing-pane').style.zIndex = '420'
+    map.createPane('railway-line-pane').style.zIndex = '421'
+    map.createPane('hiking-route-pane').style.zIndex = '430'
+    map.createPane('railway-station-pane').style.zIndex = '450'
+
     const makeAreaLayer = (category: 'national' | 'landscape', data: GeoJsonObject) => L.geoJSON(data, {
+      pane: 'protected-area-pane',
       style: (feature) => {
         const state = selectionRef.current
         const id = feature?.properties?.kodinspire as string | undefined
@@ -179,6 +223,7 @@ function ParkLayersControl({
         }
         layer.on('click', (event: L.LeafletMouseEvent) => {
           L.DomEvent.stopPropagation(event.originalEvent)
+          map.fire('parkselection')
           if ('bringToFront' in layer && typeof layer.bringToFront === 'function') layer.bringToFront()
           onSelectRef.current(properties.kodinspire, category, [event.latlng.lat, event.latlng.lng])
         })
@@ -189,6 +234,213 @@ function ParkLayersControl({
     const nationalLayer = makeAreaLayer('national', areas.national as GeoJsonObject)
     const landscapeLayer = makeAreaLayer('landscape', areas.landscape as GeoJsonObject)
     layersRef.current = { national: nationalLayer, landscape: landscapeLayer }
+
+    const railwayTracks = L.geoJSON(undefined, {
+      pane: 'railway-line-pane',
+      style: { color: '#347d8d', weight: 2.5, opacity: 0.98, lineCap: 'round', lineJoin: 'round', className: 'railway-track-line' },
+      attribution: 'Dane kolejowe: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)',
+    })
+    const railwayTrackCasing = L.geoJSON(undefined, {
+      pane: 'railway-casing-pane',
+      interactive: false,
+      style: { color: '#fffdf4', weight: 5.2, opacity: 0.94, lineCap: 'round', lineJoin: 'round' },
+    })
+    const railwayTrackLayer = L.layerGroup([railwayTrackCasing, railwayTracks])
+    const railwayStations = L.geoJSON(undefined, {
+      pane: 'railway-station-pane',
+      attribution: 'Stacje kolejowe: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)',
+      pointToLayer: (_feature, latlng) => L.circleMarker(latlng, {
+        pane: 'railway-station-pane',
+        radius: 3.2,
+        color: '#f7f6ee',
+        weight: 1.5,
+        fillColor: '#416e65',
+        fillOpacity: 0.96,
+        bubblingMouseEvents: false,
+      }),
+      onEachFeature: (feature, layer) => {
+        const properties = feature.properties as { name?: string } | null
+        if (!properties?.name || !(layer instanceof L.CircleMarker)) return
+        layer.bindTooltip(properties.name, {
+          direction: 'top',
+          offset: [0, -5],
+          className: 'railway-station-tooltip',
+        })
+        layer.on('click', (event: L.LeafletMouseEvent) => {
+          L.DomEvent.stopPropagation(event.originalEvent)
+          if (selectedStation && selectedStation !== layer) closeSelectedStation()
+          onClearRef.current()
+          selectedStation = layer
+          const tooltip = layer.getTooltip()
+          if (tooltip) tooltip.options.permanent = true
+          layer.openTooltip()
+          layer.setRadius(6)
+          layer.setStyle({ color: '#ffffff', weight: 2, fillColor: '#c5e06b', fillOpacity: 1 })
+          layer.bringToFront()
+        })
+        layer.on('mouseover', () => {
+          if (selectedStation === layer) return
+          layer.setRadius(6)
+          layer.setStyle({ color: '#ffffff', weight: 2, fillColor: '#c5e06b', fillOpacity: 1 })
+          layer.bringToFront()
+        })
+        layer.on('mouseout', () => {
+          if (selectedStation === layer) return
+          layer.setRadius(3.2)
+          layer.setStyle({ color: '#f7f6ee', weight: 1.5, fillColor: '#416e65', fillOpacity: 0.96 })
+        })
+      },
+    })
+    let tracksLoading = false
+    let stationsLoading = false
+    let stationData: Awaited<ReturnType<typeof loadRailwayStations>> | null = null
+    let selectedStation: L.CircleMarker | null = null
+    let selectedRouteLayer: L.Path | null = null
+    const closeSelectedRoute = () => {
+      if (!selectedRouteLayer) return
+      const tooltip = selectedRouteLayer.getTooltip()
+      if (tooltip) tooltip.options.permanent = false
+      selectedRouteLayer.closeTooltip()
+      selectedRouteLayer.setStyle({ weight: 3, opacity: 0.96 })
+      selectedRouteLayer = null
+    }
+    const closeSelectedStation = () => {
+      if (!selectedStation) return
+      const tooltip = selectedStation.getTooltip()
+      if (tooltip) tooltip.options.permanent = false
+      selectedStation.closeTooltip()
+      selectedStation.setRadius(3.2)
+      selectedStation.setStyle({ color: '#f7f6ee', weight: 1.5, fillColor: '#416e65', fillOpacity: 0.96 })
+      selectedStation = null
+    }
+    const syncStationsWithZoom = () => {
+      if (!map.hasLayer(railwayStations) || map.getZoom() < railwayStationsMinZoom) {
+        closeSelectedStation()
+        railwayStations.clearLayers()
+        return
+      }
+      if (stationData) {
+        if (railwayStations.getLayers().length === 0) railwayStations.addData(stationData)
+        return
+      }
+      if (stationsLoading) return
+      stationsLoading = true
+      void Promise.all([loadRailwayStations(), loadRailwayTracks()])
+        .then(([stations, tracks]) => {
+          stationData = keepStationsNearTracks(stations, tracks)
+          if (map.hasLayer(railwayStations) && map.getZoom() >= railwayStationsMinZoom) {
+            railwayStations.addData(stationData)
+          }
+        })
+        .catch((error: unknown) => console.error('Nie udało się wczytać stacji kolejowych.', error))
+        .finally(() => { stationsLoading = false })
+    }
+    railwayTracks.on('add', () => {
+      if (tracksLoading || railwayTracks.getLayers().length > 0) return
+      tracksLoading = true
+      void loadRailwayTracks()
+        .then((data) => {
+          railwayTrackCasing.addData(data)
+          railwayTracks.addData(data)
+        })
+        .catch((error: unknown) => console.error('Nie udało się wczytać sieci kolejowej.', error))
+        .finally(() => { tracksLoading = false })
+    })
+    railwayStations.on('add', syncStationsWithZoom)
+    railwayStations.on('remove', closeSelectedStation)
+    map.on('parkselection', closeSelectedStation)
+    map.on('zoomend', syncStationsWithZoom)
+    const clearSelectionOnMapClick = () => {
+      closeSelectedStation()
+      closeSelectedRoute()
+      onClearRef.current()
+    }
+    map.on('click', clearSelectionOnMapClick)
+
+    let routeData: Awaited<ReturnType<typeof loadHikingRoutes>> | null = null
+    let routesLoading = false
+    const hikingRenderer = L.canvas({ pane: 'hiking-route-pane' })
+    const routeLayer = L.geoJSON(undefined, {
+      pane: 'hiking-route-pane',
+      style: (feature) => ({
+        color: getHikingRouteColour(parseHikingRouteTags(String(feature?.properties?.other_tags ?? '')).colour),
+        renderer: hikingRenderer,
+        weight: 3,
+        opacity: 0.96,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }),
+      onEachFeature: (feature, layer) => {
+        const properties = feature.properties as { name?: string; other_tags?: string } | null
+        if (!properties) return
+        const tags = parseHikingRouteTags(properties.other_tags ?? '')
+        const tooltip = document.createElement('div')
+        tooltip.className = 'hiking-route-tooltip-content'
+        const title = document.createElement('strong')
+        title.textContent = properties.name?.trim() || 'Szlak pieszy'
+        tooltip.append(title)
+        const metadata = [tags.ref, tags.distance ? `${tags.distance} km` : undefined, tags.from && tags.to ? `${tags.from} → ${tags.to}` : undefined]
+          .filter((value): value is string => Boolean(value))
+        if (metadata.length) {
+          const detail = document.createElement('span')
+          detail.textContent = metadata.join(' · ')
+          tooltip.append(detail)
+        }
+        if ('bindTooltip' in layer) {
+          (layer as L.Layer & { bindTooltip: (content: HTMLElement, options: L.TooltipOptions) => L.Layer }).bindTooltip(tooltip, {
+            sticky: true,
+            className: 'hiking-route-tooltip',
+          })
+        }
+        const setRouteWeight = (weight: number, opacity: number) => {
+          if (layer instanceof L.Path) {
+            layer.setStyle({ weight, opacity })
+            if (weight > 2) layer.bringToFront()
+          }
+        }
+        layer.on('click', (event: L.LeafletMouseEvent) => {
+          L.DomEvent.stopPropagation(event.originalEvent)
+          if (!(layer instanceof L.Path)) return
+          if (selectedRouteLayer === layer) {
+            closeSelectedRoute()
+            return
+          }
+          closeSelectedRoute()
+          selectedRouteLayer = layer
+          const routeTooltip = layer.getTooltip()
+          if (routeTooltip) routeTooltip.options.permanent = true
+          layer.openTooltip(event.latlng)
+          layer.setStyle({ weight: 5, opacity: 1 })
+          layer.bringToFront()
+        })
+        layer.on('mouseover', () => setRouteWeight(4.8, 1))
+        layer.on('mouseout', () => { if (selectedRouteLayer !== layer) setRouteWeight(3, 0.96) })
+      },
+      bubblingMouseEvents: false,
+      attribution: 'Szlaki piesze: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)',
+    })
+    const syncHikingRoutes = () => {
+      if (!map.hasLayer(routeLayer) || map.getZoom() < hikingRoutesMinZoom) {
+        routeLayer.clearLayers()
+        return
+      }
+      if (routeData) {
+        if (routeLayer.getLayers().length === 0) routeLayer.addData(routeData)
+        return
+      }
+      if (routesLoading) return
+      routesLoading = true
+      void loadHikingRoutes()
+        .then((data) => {
+          routeData = data
+          if (map.hasLayer(routeLayer) && map.getZoom() >= hikingRoutesMinZoom) routeLayer.addData(data)
+        })
+        .catch((error: unknown) => console.error('Nie udało się wczytać szlaków pieszych.', error))
+        .finally(() => { routesLoading = false })
+    }
+    routeLayer.on('add', syncHikingRoutes)
+    map.on('zoomend', syncHikingRoutes)
+    map.on('parkselection', closeSelectedRoute)
 
     const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -207,19 +459,44 @@ function ParkLayersControl({
       [
         {
           group: 'Granice parków',
-          collapsed: false,
+          collapsed: true,
           layers: [
             { name: 'Parki narodowe', layer: nationalLayer, active: true, icon: '<span class="panel-layer-mark is-national"></span>' },
             { name: 'Parki krajobrazowe', layer: landscapeLayer, active: true, icon: '<span class="panel-layer-mark is-landscape"></span>' },
           ],
         },
+        {
+          group: 'Szlaki piesze',
+          collapsed: true,
+          layers: [
+            { name: 'Szlaki turystyczne · kolory PTTK', layer: routeLayer, active: true, icon: '<span class="panel-layer-mark is-hiking-route"></span>' },
+          ],
+        },
+        {
+          group: 'Dojazd koleją',
+          collapsed: true,
+          layers: [
+            { name: 'Linie kolejowe', layer: railwayTrackLayer, active: true, icon: '<span class="panel-layer-mark is-railway-line"></span>' },
+            { name: 'Stacje i przystanki', layer: railwayStations, active: true, icon: '<span class="panel-layer-mark is-railway-station"></span>' },
+          ],
+        },
       ],
-      { title: 'Warstwy mapy', position: 'bottomright', collapsed: true, collapsibleGroups: true, selectorGroup: true },
+      { title: 'Warstwy mapy', position: 'topright', collapsed: true, collapsibleGroups: true },
     )
     panel.addTo(map)
 
     return () => {
       panel.remove()
+      railwayTrackLayer.remove()
+      railwayTracks.remove()
+      railwayTrackCasing.remove()
+      railwayStations.remove()
+      routeLayer.remove()
+      map.off('zoomend', syncStationsWithZoom)
+      map.off('zoomend', syncHikingRoutes)
+      map.off('parkselection', closeSelectedStation)
+      map.off('parkselection', closeSelectedRoute)
+      map.off('click', clearSelectionOnMapClick)
       osm.remove()
       topo.remove()
       nationalLayer.remove()
@@ -257,7 +534,9 @@ function SelectedRouteLayers({ geometry }: { geometry?: Feature<LineString> }) {
 
   useEffect(() => {
     if (!geometry) return
-    const routeLayer = L.geoJSON(geometry, { style: { color: '#d87f5a', weight: 4, opacity: 0.95 } }).addTo(map)
+    const pane = map.getPane('selected-route-pane') ?? map.createPane('selected-route-pane')
+    pane.style.zIndex = '440'
+    const routeLayer = L.geoJSON(geometry, { pane: 'selected-route-pane', style: { color: '#e3443d', weight: 4, opacity: 0.98 } }).addTo(map)
     const lines: L.Polyline[] = []
     routeLayer.eachLayer((layer) => { if (layer instanceof L.Polyline) lines.push(layer) })
     if (lines.length === 0) {
@@ -265,7 +544,7 @@ function SelectedRouteLayers({ geometry }: { geometry?: Feature<LineString> }) {
       return
     }
     const decorator = L.polylineDecorator(lines, {
-      patterns: [{ offset: '12%', repeat: 72, symbol: L.Symbol.arrowHead({ pixelSize: 9, pathOptions: { color: '#d87f5a', fillOpacity: 1, weight: 1 } }) }],
+      patterns: [{ offset: '12%', repeat: 72, symbol: L.Symbol.arrowHead({ pixelSize: 9, pathOptions: { pane: 'selected-route-pane', color: '#e3443d', fillOpacity: 1, weight: 1 } }) }],
     }).addTo(map)
     return () => { decorator.remove(); routeLayer.remove() }
   }, [geometry, map])
@@ -304,6 +583,7 @@ function SelectedRouteLayers({ geometry }: { geometry?: Feature<LineString> }) {
 }
 
 export function MapCanvas({
+  overviewVersion,
   selectedBoundaryId,
   selectedCategory,
   selectedName,
@@ -311,11 +591,13 @@ export function MapCanvas({
   selectionSource,
   selectedMapPoint,
   selectionVersion,
+  onClearSelection,
   hoveredBoundaryId,
   hoveredCategory,
   selectedRouteGeometry,
   onSelectPark,
 }: {
+  overviewVersion: number
   selectedBoundaryId?: string
   selectedCategory?: 'national' | 'landscape'
   selectedName?: string
@@ -323,6 +605,7 @@ export function MapCanvas({
   selectionSource?: 'directory' | 'map'
   selectedMapPoint?: [number, number]
   selectionVersion: number
+  onClearSelection: () => void
   hoveredBoundaryId?: string
   hoveredCategory?: 'national' | 'landscape'
   selectedRouteGeometry?: Feature<LineString>
@@ -363,6 +646,7 @@ export function MapCanvas({
       >
         <ZoomControl position="topright" />
         <InitialPolandView />
+        <PolandOverviewFocus version={overviewVersion} />
         <ParkLayersControl
           areas={areas}
           selectedBoundaryId={selectedBoundaryId}
@@ -370,6 +654,7 @@ export function MapCanvas({
           hoveredBoundaryId={hoveredBoundaryId}
           hoveredCategory={hoveredCategory}
           onSelectPark={onSelectPark}
+          onClearSelection={onClearSelection}
         />
         <SelectedRouteLayers geometry={selectedRouteGeometry} />
         <SelectedParkFocus
@@ -381,6 +666,7 @@ export function MapCanvas({
           source={selectionSource}
           mapPoint={selectedMapPoint}
           selectionVersion={selectionVersion}
+          onClearSelection={onClearSelection}
         />
         <FullScreenControl />
       </MapContainer>
