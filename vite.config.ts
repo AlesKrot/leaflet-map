@@ -3,7 +3,7 @@ import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 export default defineConfig({
-  base: 'https://github.com/AlesKrot/leaflet-map/',
+  base: '/leaflet-map/',
   devtools: {
     // Remove this `apply` property to enable devtools for build as well
     apply: 'serve',
