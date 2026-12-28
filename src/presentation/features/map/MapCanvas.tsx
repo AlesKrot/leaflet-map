@@ -451,10 +451,28 @@ function ParkLayersControl({
       maxZoom: 17,
       attribution: 'Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Map style: &copy; <a href="https://opentopomap.org/">OpenTopoMap</a> (CC-BY-SA)',
     })
+    const gugikAttribution = '&copy; <a href="https://www.geoportal.gov.pl/">GUGiK</a>'
+    const orthophoto = L.tileLayer('https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTOFOTOMAPA&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=EPSG:3857&TILEMATRIX=EPSG:3857:{z}&TILEROW={y}&TILECOL={x}', {
+      maxZoom: 19,
+      bounds: polandBounds,
+      attribution: `Ortofotomapa: ${gugikAttribution}`,
+    })
+    // This service does not offer EPSG:3857, so tiles are requested in EPSG:4326.
+    const gugikTopo = L.tileLayer.wms('https://mapy.geoportal.gov.pl/wss/service/img/guest/TOPO/MapServer/WMSServer', {
+      layers: 'Raster',
+      format: 'image/png',
+      version: '1.3.0',
+      crs: L.CRS.EPSG4326,
+      maxZoom: 19,
+      bounds: polandBounds,
+      attribution: `Mapa topograficzna: ${gugikAttribution}`,
+    })
     const panel = L.control.panelLayers(
       [
         { name: 'Mapa podstawowa', layer: osm, active: true },
-        { name: 'Mapa topograficzna', layer: topo },
+        { name: 'Mapa turystyczna · OpenTopoMap', layer: topo },
+        { name: 'Ortofotomapa · GUGiK WMTS', layer: orthophoto },
+        { name: 'Mapa topograficzna · GUGiK WMS', layer: gugikTopo },
       ],
       [
         {
@@ -499,6 +517,8 @@ function ParkLayersControl({
       map.off('click', clearSelectionOnMapClick)
       osm.remove()
       topo.remove()
+      orthophoto.remove()
+      gugikTopo.remove()
       nationalLayer.remove()
       landscapeLayer.remove()
       layersRef.current = null
