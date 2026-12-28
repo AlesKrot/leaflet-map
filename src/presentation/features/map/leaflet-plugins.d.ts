@@ -1,4 +1,4 @@
-import type { Control, ControlOptions, Layer, Polyline, PathOptions } from 'leaflet'
+import type { Control, ControlOptions, Layer } from 'leaflet'
 
 declare module 'leaflet' {
   interface PanelLayerDefinition {
@@ -26,25 +26,6 @@ declare module 'leaflet' {
       overlays: PanelLayerDefinition[],
       options?: PanelLayersOptions,
     ): Control
-  }
-
-  interface PolylineDecoratorOptions {
-    patterns: Array<{
-      offset?: number | string
-      repeat: number | string
-      symbol: unknown
-    }>
-  }
-
-  function polylineDecorator(paths: Polyline | Polyline[], options: PolylineDecoratorOptions): Layer
-
-  namespace Symbol {
-    function arrowHead(options?: {
-      pixelSize?: number
-      headAngle?: number
-      polygon?: boolean
-      pathOptions?: PathOptions
-    }): unknown
   }
 }
 

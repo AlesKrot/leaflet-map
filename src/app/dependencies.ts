@@ -1,8 +1,42 @@
+import type { NearestStation, ParkTrail } from '../domain/entities/ParkOverview'
 import { GetNationalParks } from '../application/use-cases/GetNationalParks'
-import { GetRoutesForPark } from '../application/use-cases/GetRoutesForPark'
+import { calculateParkArea, findNearestStation, findParkTrails } from '../application/use-cases/parkOverview'
+import { loadHikingRoutes, toHikingTrails } from '../infrastructure/data/hikingRoutes'
+import { loadProtectedAreas } from '../infrastructure/data/protectedAreas'
+import { loadRegularTrainStations } from '../infrastructure/data/railway'
 import { StaticNationalParkRepository } from '../infrastructure/repositories/StaticNationalParkRepository'
 
-const nationalParkRepository = new StaticNationalParkRepository()
+export const getNationalParks = new GetNationalParks(new StaticNationalParkRepository())
 
-export const getNationalParks = new GetNationalParks(nationalParkRepository)
-export const getRoutesForPark = new GetRoutesForPark(nationalParkRepository)
+function cachedByPark<T>(load: (boundaryId: string) => Promise<T>) {
+  const cache = new Map<string, Promise<T>>()
+  return (boundaryId: string): Promise<T> => {
+    const cached = cache.get(boundaryId)
+    if (cached) return cached
+    const request = load(boundaryId).catch((error: unknown) => {
+      cache.delete(boundaryId)
+      throw error
+    })
+    cache.set(boundaryId, request)
+    return request
+  }
+}
+
+async function loadBoundary(boundaryId: string) {
+  const { national, landscape } = await loadProtectedAreas()
+  const feature = [...national.features, ...landscape.features].find(({ properties }) => properties.kodinspire === boundaryId)
+  if (!feature) throw new Error(`Brak granicy parku ${boundaryId}`)
+  return feature.geometry
+}
+
+export const getParkArea = cachedByPark<number>(async (boundaryId) => calculateParkArea(await loadBoundary(boundaryId)))
+
+export const getParkTrails = cachedByPark<ParkTrail[]>(async (boundaryId) => {
+  const [boundary, routes] = await Promise.all([loadBoundary(boundaryId), loadHikingRoutes()])
+  return findParkTrails(boundary, toHikingTrails(routes))
+})
+
+export const getNearestStation = cachedByPark<NearestStation | null>(async (boundaryId) => {
+  const [boundary, stations] = await Promise.all([loadBoundary(boundaryId), loadRegularTrainStations()])
+  return findNearestStation(boundary, stations)
+})

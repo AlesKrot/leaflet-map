@@ -1,4 +1,5 @@
 import type { FeatureCollection, MultiLineString } from 'geojson'
+import type { HikingTrail } from '../../domain/entities/ParkOverview'
 import { loadGeoJsonAsset } from './loadGeoJsonAsset'
 
 export interface HikingRouteProperties {
@@ -63,6 +64,34 @@ export function getHikingRouteColour(colour?: string): string {
   return '#55635c'
 }
 
+let routesRequest: Promise<HikingRouteCollection> | null = null
+
 export function loadHikingRoutes(): Promise<HikingRouteCollection> {
-  return loadGeoJsonAsset<HikingRouteCollection>('hiking-routes.geojson.gz')
+  routesRequest ??= loadGeoJsonAsset<HikingRouteCollection>('hiking-routes.geojson.gz')
+    .catch((error: unknown) => {
+      routesRequest = null
+      throw error
+    })
+  return routesRequest
+}
+
+function parseDistanceKm(value?: string): number | undefined {
+  const match = value?.trim().match(/^(\d+(?:[.,]\d+)?)(?:\s*km)?$/i)
+  return match ? Number(match[1].replace(',', '.')) : undefined
+}
+
+export function toHikingTrails(routes: HikingRouteCollection): HikingTrail[] {
+  return routes.features.map(({ geometry, properties }) => {
+    const tags = parseHikingRouteTags(properties.other_tags ?? '')
+    return {
+      id: properties.osm_id,
+      name: properties.name?.trim() || undefined,
+      ref: tags.ref,
+      from: tags.from,
+      to: tags.to,
+      colour: getHikingRouteColour(tags.colour),
+      distanceKm: parseDistanceKm(tags.distance),
+      lines: geometry.coordinates,
+    }
+  })
 }

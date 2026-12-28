@@ -13,11 +13,18 @@ export interface ProtectedAreaLayers {
   landscape: ProtectedAreaCollection
 }
 
+let areasRequest: Promise<ProtectedAreaLayers> | null = null
+
 // Boundaries are simplified to a 5 m tolerance, with one feature per park.
-export async function loadProtectedAreas(): Promise<ProtectedAreaLayers> {
-  const [national, landscape] = await Promise.all([
+export function loadProtectedAreas(): Promise<ProtectedAreaLayers> {
+  areasRequest ??= Promise.all([
     loadGeoJsonAsset<ProtectedAreaCollection>('national-parks.geojson.gz'),
     loadGeoJsonAsset<ProtectedAreaCollection>('landscape-parks.geojson.gz'),
   ])
-  return { national, landscape }
+    .then(([national, landscape]) => ({ national, landscape }))
+    .catch((error: unknown) => {
+      areasRequest = null
+      throw error
+    })
+  return areasRequest
 }

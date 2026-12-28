@@ -1,25 +1,18 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { HikingRoute, NationalPark } from './domain/entities/NationalPark'
-import { getNationalParks, getRoutesForPark } from './app/dependencies'
+import type { NationalPark } from './domain/entities/NationalPark'
+import type { ParkTrail } from './domain/entities/ParkOverview'
+import { getNationalParks, getNearestStation, getParkArea, getParkTrails } from './app/dependencies'
 import { filterNationalParks } from './application/use-cases/filterNationalParks'
 import { landscapeParks } from './infrastructure/data/landscapeParks'
 import { MapCanvas } from './presentation/features/map/MapCanvas'
+import { useParkData } from './presentation/hooks/useParkData'
+import { formatNumber, labels, LanguageContext, languageNames, useLabels } from './presentation/i18n'
+import type { Language } from './presentation/i18n'
 import './App.css'
 
 const nationalParks = getNationalParks.execute()
 const allParks = [...nationalParks, ...landscapeParks]
-type Language = 'pl' | 'be' | 'en'
-const languageNames: Record<Language, string> = { pl: 'POLSKA', be: 'БЕЛАРУСЬ', en: 'ENGLISH' }
-const LanguageContext = createContext<Language>('pl')
-const labels = {
-  pl: { caption: 'PARKI · SZLAKI · KOLEJ', atlas: 'ATLAS PRZYRODY / POLSKA', title: 'Znajdź swój dziki szlak.', intro: '23 parki narodowe i 126 parków krajobrazowych.', search: 'Park lub województwo', protected: 'PARKI CHRONIONE', hint: 'Granice parków włączysz w panelu warstw mapy.', all: 'WSZYSTKIE PARKI', trails: 'Szlaki', rail: 'DOJAZD KOLEJĄ', plan: 'Planuj podróż do parku', searchRail: 'Szukaj połączenia', from: 'Stacja początkowa', to: 'Stacja końcowa', date: 'Data podróży', find: 'Przejdź do KOLEO', railNote: 'KOLEO pokazuje rozkłady i ceny biletów. Wpisz trasę ponownie w ich serwisie; nasz portal nie ma jeszcze autoryzowanego dostępu do wyników.', cancel: 'Anuluj', language: 'Język', legendNational: 'Parki narodowe', legendLandscape: 'Parki krajobrazowe', legendTrails: 'Szlaki piesze · po przybliżeniu' },
-  be: { caption: 'ПАРКІ · СЬЦЕЖКІ · ЧЫГУНКА', atlas: 'АТЛАС ПРЫРОДЫ / ПОЛЬШЧА', title: 'Знайдзі свой дзікі маршрут.', intro: '23 нацыянальныя паркі і 126 ляндшафтных паркаў.', search: 'Парк або ваяводзтва', protected: 'АХОЎНЫЯ ПАРКІ', hint: 'Межы паркаў можна ўключыць у сьпісе слаёў мапы.', all: 'УСЕ ПАРКІ', trails: 'Сьцежкі', rail: 'ДАЕЗД ЦЯГНІКОМ', plan: 'Сплянуй паездку ў парк', searchRail: 'Знайсьці цягнік', from: 'Станцыя адпраўленьня', to: 'Станцыя прыбыцьця', date: 'Дата паездкі', find: 'Адкрыць KOLEO', railNote: 'Расклад і кошты квіткоў паказвае KOLEO. Увядзі маршрут у іх сэрвісе яшчэ раз: у парталу пакуль няма аўтарызаванага доступу да вынікаў.', cancel: 'Скасаваць', language: 'Мова', legendNational: 'Нацыянальныя паркі', legendLandscape: 'Ляндшафтныя паркі', legendTrails: 'Пешыя сьцежкі · пры набліжэньні' },
-  en: { caption: 'PARKS · TRAILS · RAIL', atlas: 'NATURE ATLAS / POLAND', title: 'Find your wild trail.', intro: '23 national parks and 126 landscape parks.', search: 'Park or voivodeship', protected: 'PROTECTED PARKS', hint: 'Toggle park boundaries in the map layers panel.', all: 'ALL PARKS', trails: 'Trails', rail: 'RAIL ACCESS', plan: 'Plan a trip to the park', searchRail: 'Find a train', from: 'Departure station', to: 'Arrival station', date: 'Travel date', find: 'Continue to KOLEO', railNote: 'KOLEO provides schedules and ticket prices. Re-enter your journey on their site; this portal does not yet have authorized access to live results.', cancel: 'Cancel', language: 'Language', legendNational: 'National parks', legendLandscape: 'Landscape parks', legendTrails: 'Hiking trails · zoom in' },
-} as const
-function useLabels() { return labels[useContext(LanguageContext)] }
-
-type View = 'parks' | 'park' | 'route'
 type ParkSelection = {
   park: NationalPark
   source: 'directory' | 'map'
@@ -187,113 +180,95 @@ function ParkDirectory({
   )
 }
 
+function TrailRow({ trail, selected, onSelect }: { trail: ParkTrail; selected: boolean; onSelect: () => void }) {
+  const text = useLabels()
+  const language = useContext(LanguageContext)
+  const route = trail.from && trail.to ? `${trail.from} → ${trail.to}` : undefined
+  const name = trail.name ?? route ?? text.hikingTrail
+  return (
+    <button type="button" className={`trail-row${selected ? ' is-selected' : ''}`} aria-pressed={selected} onClick={onSelect}>
+      <span className="trail-colour" style={{ background: trail.colour }} aria-hidden="true" />
+      <span className="trail-copy">
+        <span className="trail-name">{name}</span>
+        {route && route !== name && <span className="trail-meta">{route}</span>}
+        <span className="trail-meta">
+          {[
+            `${formatNumber(trail.insideKm, language)} km ${text.inPark}`,
+            trail.distanceKm !== undefined && `${text.total} ${formatNumber(trail.distanceKm, language)} km`,
+            trail.ref,
+          ].filter(Boolean).join(' · ')}
+        </span>
+      </span>
+    </button>
+  )
+}
+
 function ParkDetails({
   park,
-  routes,
+  selectedTrailId,
   onBack,
-  onSelectRoute,
+  onSelectTrail,
+  onShowStation,
 }: {
   park: NationalPark
-  routes: HikingRoute[]
+  selectedTrailId?: string
   onBack: () => void
-  onSelectRoute: (routeId: string) => void
+  onSelectTrail: (trail: ParkTrail | null) => void
+  onShowStation: () => void
 }) {
   const text = useLabels()
+  const language = useContext(LanguageContext)
+  const area = useParkData(getParkArea, park.boundaryId)
+  const trails = useParkData(getParkTrails, park.boundaryId)
+  const station = useParkData(getNearestStation, park.boundaryId)
+  const trailsKm = trails.data?.reduce((sum, trail) => sum + trail.insideKm, 0)
+  const metric = (value: number | undefined, failed: boolean, digits = 0) =>
+    value === undefined ? (failed ? '—' : '…') : formatNumber(value, language, digits)
+
   return (
     <>
       <button className="text-back" type="button" onClick={onBack}>← {text.all}</button>
       <div className="detail-title-block">
-        <p className="eyebrow">{park.category === 'national' ? 'PARK NARODOWY' : 'PARK KRAJOBRAZOWY'}{park.voivodeships[0] ? ` / ${park.voivodeships[0].toLocaleUpperCase('pl-PL')}` : ''}</p>
+        <p className="eyebrow">{(park.category === 'national' ? text.nationalPark : text.landscapePark).toLocaleUpperCase(language)}</p>
         <h1>{park.name}</h1>
-        <p className="location-label">POLSKA · {park.voivodeships.join(' / ')}</p>
+        <p className="location-label">{park.voivodeships.join(' / ')}</p>
       </div>
       <div className="section-rule" />
       <p className="detail-lead">{park.description}</p>
-      <p className="detail-description">Granica parku pochodzi z przekazanych danych GeoJSON. Warstwę granic możesz włączyć lub wyłączyć w panelu mapy.</p>
 
-      <div className="section-heading">
-        <h2>Szlaki</h2>
-        <span>{routes.length.toString().padStart(2, '0')} / DANE WSTĘPNE</span>
+      <div className="metric-grid">
+        <div><span>{text.area}</span><strong>{metric(area.data, area.failed)} <small>km²</small></strong></div>
+        <div><span>{text.trailCount}</span><strong>{metric(trails.data?.length, trails.failed)}</strong></div>
+        <div><span>{text.trailLength}</span><strong>{metric(trailsKm, trails.failed)} <small>km</small></strong></div>
       </div>
-      {routes.length > 0 ? routes.map((route, index) => (
-        <button
-          className={`route-row${index === 0 ? ' route-row-featured' : ''}`}
-          type="button"
-          key={route.id}
-          onClick={() => onSelectRoute(route.id)}
-        >
-          <span className="route-number">0{index + 1}</span>
-          <span className="route-row-copy">
-            <span>{route.name}</span>
-            <small>{index === 0 ? 'WYBRANY SZLAK Z REFERENCJI' : 'SZLAK'}</small>
-          </span>
-          <span className="park-arrow" aria-hidden="true">↗</span>
-        </button>
-      )) : (
-        <div className="data-placeholder">Zweryfikowane trasy dla tego parku dodamy w kolejnym etapie.</div>
-      )}
+      <p className="data-note">{text.calculated}</p>
 
       <div className="rail-card">
-        <p className="eyebrow">DOJAZD KOLEJĄ</p>
-        <h2>{text.plan}</h2>
-        <p>{text.railNote}</p>
-        <button type="button" className="rail-search" onClick={() => window.dispatchEvent(new Event('szlak:open-rail-search'))}>
-          <span>{text.searchRail}</span><span>→</span>
-        </button>
-      </div>
-    </>
-  )
-}
-
-function RouteDetails({
-  park,
-  routeId,
-  onBack,
-}: {
-  park: NationalPark
-  routeId: string
-  onBack: () => void
-}) {
-  const text = useLabels()
-  const route = getRoutesForPark.execute(park.id).find((item) => item.id === routeId)
-
-  return (
-    <>
-      <button className="text-back" type="button" onClick={onBack}>← {park.name.toLocaleUpperCase('pl-PL')}</button>
-      <div className="detail-title-block route-title-block">
-        <p className="eyebrow">SZLAK / TATRY</p>
-        <h1>{route?.name ?? 'Szlak'}</h1>
-        <p className="location-label">TATRY · ZAKOPANE</p>
-      </div>
-      <div className="section-rule" />
-      <p className="detail-description">Szczegóły trasy uzupełnimy po podłączeniu i sprawdzeniu danych źródłowych.</p>
-
-      <div className="section-heading metric-heading"><h2>Parametry</h2></div>
-      <div className="metric-grid">
-        <div><span>DYSTANS</span><strong>— <small>km</small></strong></div>
-        <div><span>CZAS</span><strong>— <small>h</small></strong></div>
-        <div><span>PODEJŚCIE</span><strong>— <small>m</small></strong></div>
-      </div>
-
-      <div className="section-heading profile-heading"><h2>Profil wysokości</h2></div>
-      {route?.geometry ? (
-        <div id="route-elevation-profile" className="route-elevation-profile" aria-label="Profil wysokości trasy" />
-      ) : (
-        <div className="profile-placeholder">
-          <div className="profile-grid-lines"><i /><i /><i /></div>
-          <span>Profil pokaże się po dodaniu zweryfikowanej geometrii trasy z danymi wysokości.</span>
+        <p className="eyebrow">{text.nearestStation}</p>
+        {station.data ? (
+          <>
+            <h2>{station.data.name}</h2>
+            <p>{station.data.distanceKm < 0.05 ? text.insidePark : `${formatNumber(station.data.distanceKm, language)} km ${text.toPark}`}</p>
+          </>
+        ) : <p>{station.failed ? text.loadError : station.data === null ? text.noStation : text.loading}</p>}
+        <div className="rail-actions">
+          {station.data && <button type="button" className="rail-search" onClick={onShowStation}>{text.showOnMap}</button>}
+          <button type="button" className="rail-search" onClick={() => window.dispatchEvent(new Event('szlak:open-rail-search'))}>{text.searchRail}</button>
         </div>
-      )}
-
-      <div className="rail-card route-rail-card">
-        <p className="eyebrow">DOJAZD KOLEJĄ</p>
-        <h2>Zakopane</h2>
-        <p>Wyszukaj połączenie kolejowe do regionu.</p>
-        <button type="button" className="rail-search" onClick={() => window.dispatchEvent(new Event('szlak:open-rail-search'))}>
-          <span>{text.searchRail}</span><span>→</span>
-        </button>
       </div>
-      <p className="data-note">Dystans, czas i przewyższenie wymagają źródła.</p>
+
+      <div className="section-heading"><h2>{text.trailsInPark}</h2></div>
+      {trails.data?.map((trail) => (
+        <TrailRow
+          key={trail.id}
+          trail={trail}
+          selected={trail.id === selectedTrailId}
+          onSelect={() => onSelectTrail(trail.id === selectedTrailId ? null : trail)}
+        />
+      ))}
+      {!trails.data?.length && (
+        <div className="data-placeholder">{trails.failed ? text.loadError : trails.data ? text.noTrails : text.loading}</div>
+      )}
     </>
   )
 }
@@ -357,9 +332,10 @@ function App() {
   })
   const [railSearchOpen, setRailSearchOpen] = useState(false)
   const [overviewVersion, setOverviewVersion] = useState(0)
-  const [view, setView] = useState<View>('parks')
   const [selection, setSelection] = useState<ParkSelection | null>(null)
-  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null)
+  const [selectedTrail, setSelectedTrail] = useState<ParkTrail | null>(null)
+  const [trailsVisible, setTrailsVisible] = useState(false)
+  const [stationFocusVersion, setStationFocusVersion] = useState(0)
   const [hoveredPark, setHoveredPark] = useState<NationalPark | null>(null)
   const selectionVersion = useRef(0)
   const selectedPark = selection?.park ?? null
@@ -372,9 +348,8 @@ function App() {
   useEffect(() => {
     const handleOverview = () => {
       setSelection(null)
-      setSelectedRouteId(null)
+      setSelectedTrail(null)
       setHoveredPark(null)
-      setView('parks')
       setOverviewVersion((version) => version + 1)
     }
     const handleRailSearch = () => setRailSearchOpen(true)
@@ -388,53 +363,40 @@ function App() {
 
   const selectPark = (park: NationalPark) => {
     setHoveredPark(null)
-    setSelectedRouteId(null)
+    setSelectedTrail(null)
     selectionVersion.current += 1
     setSelection({ park, source: 'directory', version: selectionVersion.current })
-    setView('park')
   }
 
   const selectParkByBoundary = (boundaryId: string, category: 'national' | 'landscape', mapPoint: [number, number]) => {
     const park = allParks.find((item) => item.boundaryId === boundaryId && item.category === category)
     if (!park) return
-    setSelectedRouteId(null)
+    setSelectedTrail(null)
     selectionVersion.current += 1
     setSelection({ park, source: 'map', mapPoint, version: selectionVersion.current })
-    setView('park')
   }
 
   const clearSelection = useCallback(() => {
     setHoveredPark(null)
     setSelection(null)
-    setSelectedRouteId(null)
-    setView('parks')
+    setSelectedTrail(null)
   }, [])
-
-  const selectRoute = (routeId: string) => {
-    setSelectedRouteId(routeId)
-    setView('route')
-  }
-
-  const showDirectory = () => {
-    setHoveredPark(null)
-    setView('parks')
-    setSelection(null)
-    setSelectedRouteId(null)
-  }
 
   return (
     <LanguageContext.Provider value={language}>
     <main className="app-shell">
       <aside className="sidebar">
         <header className="sidebar-header"><Brand /><LanguagePicker value={language} onChange={setLanguage} /></header>
-        <div className="sidebar-content" key={view}>
-          {view === 'parks' && <ParkDirectory selectedPark={selectedPark} onSelect={selectPark} onHoverPark={setHoveredPark} />}
-          {view === 'park' && selectedPark && (
-            <ParkDetails park={selectedPark} routes={getRoutesForPark.execute(selectedPark.id)} onBack={showDirectory} onSelectRoute={selectRoute} />
-          )}
-          {view === 'route' && selectedPark && selectedRouteId && (
-            <RouteDetails park={selectedPark} routeId={selectedRouteId} onBack={() => setView('park')} />
-          )}
+        <div className="sidebar-content" key={selectedPark?.id ?? 'parks'}>
+          {selectedPark ? (
+            <ParkDetails
+              park={selectedPark}
+              selectedTrailId={selectedTrail?.id}
+              onBack={clearSelection}
+              onSelectTrail={setSelectedTrail}
+              onShowStation={() => setStationFocusVersion((version) => version + 1)}
+            />
+          ) : <ParkDirectory selectedPark={selectedPark} onSelect={selectPark} onHoverPark={setHoveredPark} />}
         </div>
       </aside>
 
@@ -443,22 +405,21 @@ function App() {
           overviewVersion={overviewVersion}
           selectedBoundaryId={selectedPark?.boundaryId}
           selectedCategory={selectedPark?.category}
-          selectedName={selectedPark?.name}
-          selectedDescription={selectedPark?.description}
           selectionSource={selection?.source}
           selectedMapPoint={selection?.mapPoint}
           selectionVersion={selection?.version ?? 0}
           hoveredBoundaryId={hoveredPark?.boundaryId}
           hoveredCategory={hoveredPark?.category}
-          selectedRouteGeometry={selectedRouteId ? getRoutesForPark.execute(selectedPark?.id ?? '').find((route) => route.id === selectedRouteId)?.geometry : undefined}
+          selectedTrail={selectedTrail}
+          stationFocusVersion={stationFocusVersion}
+          trailsVisible={trailsVisible}
+          onTrailsVisibleChange={setTrailsVisible}
           onSelectPark={selectParkByBoundary}
           onClearSelection={clearSelection}
         />
         <button className="map-context-card" type="button" onClick={() => window.dispatchEvent(new Event('szlak:poland-overview'))}>
           <span>{labels[language].atlas}</span>
-          <strong>{view === 'route' && selectedPark && selectedRouteId
-            ? getRoutesForPark.execute(selectedPark.id).find((route) => route.id === selectedRouteId)?.name ?? selectedPark.name
-            : selectedPark?.name ?? '23 narodowe · 126 krajobrazowych'}</strong>
+          <strong>{selectedPark?.name ?? '23 narodowe · 126 krajobrazowych'}</strong>
         </button>
         <div className="map-legend">
           <span className="legend-kicker">LEGENDA</span>

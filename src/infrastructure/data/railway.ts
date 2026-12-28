@@ -1,4 +1,5 @@
 import type { FeatureCollection, MultiLineString, Point } from 'geojson'
+import type { RailwayStation } from '../../domain/entities/ParkOverview'
 import { loadGeoJsonAsset } from './loadGeoJsonAsset'
 
 export interface RailwayTrackProperties {
@@ -121,4 +122,37 @@ export function loadRailwayStations(): Promise<RailwayStationCollection> {
       throw error
     })
   return stationsRequest
+}
+
+let stationsNearTracksRequest: Promise<RailwayStationCollection> | null = null
+
+export function loadStationsNearTracks(): Promise<RailwayStationCollection> {
+  stationsNearTracksRequest ??= Promise.all([loadRailwayStations(), loadRailwayTracks()])
+    .then(([stations, tracks]) => keepStationsNearTracks(stations, tracks))
+    .catch((error: unknown) => {
+      stationsNearTracksRequest = null
+      throw error
+    })
+  return stationsNearTracksRequest
+}
+
+export function toRailwayStations(collection: RailwayStationCollection): RailwayStation[] {
+  return collection.features.map(({ geometry, properties }) => ({ name: properties.name, position: geometry.coordinates }))
+}
+
+const notRegularTrain = /muzeal|wąskotor|metro/i
+
+/**
+ * Stations usable for travel by regular train: no metro or heritage narrow-gauge lines.
+ * The track data has gaps, so stations with railway attributes count even away from a track.
+ */
+export async function loadRegularTrainStations(): Promise<RailwayStation[]> {
+  const [all, nearTracks] = await Promise.all([loadRailwayStations(), loadStationsNearTracks()])
+  const onTracks = new Set(nearTracks.features)
+  const features = all.features.filter((feature) => {
+    const { name, operator = '', network = '', train, 'railway:ref': code } = feature.properties
+    if (notRegularTrain.test(`${name} ${operator} ${network}`)) return false
+    return onTracks.has(feature) || train === 'yes' || Boolean(code) || operator.includes('PKP')
+  })
+  return toRailwayStations({ ...all, features })
 }

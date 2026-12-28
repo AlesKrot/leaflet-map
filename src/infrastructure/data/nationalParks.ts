@@ -26,9 +26,3 @@ export const nationalParks: NationalPark[] = [
   { id: 'wigry', boundaryId: 'PL.ZIPOP.1393.PN.2', name: 'Wigierski Park Narodowy', category: 'national', voivodeships: ['Podlaskie'], description: 'Jezioro Wigry, polodowcowe krajobrazy i lasy Suwalszczyzny.' },
   { id: 'wolinski', boundaryId: 'PL.ZIPOP.1393.PN.4', name: 'Woliński Park Narodowy', category: 'national', voivodeships: ['Zachodniopomorskie'], description: 'Klify Bałtyku, buczyny i jeziora na wyspie Wolin.' },
 ]
-
-export const starterRoutes = [
-  { id: 'morskie-oko', parkId: 'tatry', name: 'Morskie Oko' },
-  { id: 'koscieliska', parkId: 'tatry', name: 'Dolina Kościeliska' },
-  { id: 'chocholowska', parkId: 'tatry', name: 'Dolina Chochołowska' },
-]
