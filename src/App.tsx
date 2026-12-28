@@ -325,8 +325,24 @@ function RailSearchDialog({ onClose }: { onClose: () => void }) {
 
 function LanguagePicker({ value, onChange }: { value: Language; onChange: (language: Language) => void }) {
   const [open, setOpen] = useState(false)
+  const pickerRef = useRef<HTMLDivElement>(null)
   const text = useLabels()
-  return <div className="language-picker">
+
+  useEffect(() => {
+    if (!open) return
+    const closeOutside = (event: PointerEvent) => {
+      if (!pickerRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', closeOutside, true)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [open])
+
+  return <div className="language-picker" ref={pickerRef}>
     <button className="edition-chip" type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>{languageNames[value]} <span aria-hidden="true">⌄</span></button>
     {open && <div className="language-menu" role="listbox" aria-label={text.language}>
       {(['pl', 'be', 'en'] as const).map((language) => <button key={language} type="button" role="option" aria-selected={value === language} onClick={() => { onChange(language); setOpen(false) }}>{language === 'pl' ? 'Polski' : language === 'be' ? 'Беларуская' : 'English'}{value === language && <span>✓</span>}</button>)}
