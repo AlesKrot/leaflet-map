@@ -31,6 +31,8 @@ export interface NearestStation extends RailwayStation {
 }
 
 export interface ParkDescription {
+  /** A shortened translation of the Polish article instead of an article in this language. */
+  translated?: boolean
   /** Language of the text; differs from the interface when there is no translation. */
   language: 'pl' | 'be' | 'en'
   url: string

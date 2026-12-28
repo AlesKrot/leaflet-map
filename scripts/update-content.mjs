@@ -100,6 +100,7 @@ async function loadDescriptions(language, titles) {
   return result
 }
 
+// Parks without an article in a language get our shortened translation of the Polish one (scripts/translations).
 async function updateDescriptions() {
   const titles = { pl: new Map(), 'be-tarask': new Map(), be: new Map(), en: new Map() }
   const missing = []
@@ -124,7 +125,15 @@ async function updateDescriptions() {
   const [pl, belarusianTarask, belarusian, en] = await Promise.all(
     ['pl', 'be-tarask', 'be', 'en'].map((language) => loadDescriptions(language, titles[language])))
   fs.mkdirSync(new URL('public/data/park-info/', root), { recursive: true })
-  for (const [language, data] of Object.entries({ pl, be: { ...belarusian, ...belarusianTarask }, en })) {
+  const withTranslations = (language, articles) => {
+    const translations = JSON.parse(fs.readFileSync(new URL(`scripts/translations/${language}.json`, root)))
+    for (const [id, translation] of Object.entries(translations)) {
+      if (pl[id]) articles[id] ??= { url: pl[id].url, ...translation, translated: true }
+    }
+    return articles
+  }
+  const result = { pl, be: withTranslations('be', { ...belarusian, ...belarusianTarask }), en: withTranslations('en', en) }
+  for (const [language, data] of Object.entries(result)) {
     fs.writeFileSync(new URL(`public/data/park-info/${language}.json`, root), JSON.stringify(data))
     console.log(`descriptions ${language}: ${Object.keys(data).length}`)
   }

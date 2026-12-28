@@ -474,6 +474,8 @@
 .panel-layer-mark.is-landscape { border: 1.5px solid #866848; border-radius: 3px; background: #d1b987; }
 .panel-layer-mark.is-railway-line { width: 15px; height: 0; border-top: 2px solid #668c87; }
 .shelter-icon { display: grid; place-items: center; border: 2px solid #ffffff; border-radius: 7px; background: #7a4a2b; box-shadow: 0 2px 7px rgba(20, 42, 34, 0.35); }
+.is-overview .shelter-icon { width: 9px !important; height: 9px !important; margin: -4.5px 0 0 -4.5px !important; border-width: 1px; border-radius: 3px; }
+.is-overview .shelter-icon svg { display: none; }
 .shelter-icon.is-unstaffed { background: #6c7568; }
 .shelter-icon.is-hostel { background: #35608a; }
 .shelter-icon svg { width: 16px; height: 16px; fill: none; stroke: #ffffff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -516,6 +518,7 @@
 .map-legend summary:focus-visible { outline: 2px solid #547a57; outline-offset: 3px; border-radius: 4px; }
 .legend-items { display: grid; gap: 10px; margin-top: 11px; }
 .legend-items > span { display: flex; align-items: center; gap: 8px; }
+.legend-reserve, .panel-layer-mark.is-reserve { width: 11px; height: 11px; border: 1.6px solid #7b3f8f; border-radius: 3px; background: rgba(165, 102, 184, 0.4); }
 .legend-shelter, .panel-layer-mark.is-shelter { width: 11px; height: 11px; border-radius: 3px; background: #7a4a2b; }
 .legend-dot { width: 8px; height: 8px; border-radius: 50%; background: #315d4b; }
 .legend-landscape { width: 8px; height: 8px; border: 1.5px solid #866848; border-radius: 2px; background: #d1b987; }

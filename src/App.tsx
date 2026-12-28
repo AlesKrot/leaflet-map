@@ -313,6 +313,7 @@ function App() {
           <div className="legend-items">
             <span><i className="legend-dot" /> {labels[language].legendNational}</span>
             <span><i className="legend-landscape" /> {labels[language].legendLandscape}</span>
+            <span><i className="legend-reserve" /> {labels[language].reserves}</span>
             <span><i className="legend-hiking-route" /> {labels[language].legendTrails}</span>
             <span><i className="legend-shelter" /> {labels[language].shelters}</span>
             <span><i className="legend-railway-line" /> {labels[language].railwayLines}</span>

@@ -11,6 +11,7 @@ import { getNearestStation, getShelters } from '../../../app/dependencies'
 import { LanguageContext, labels, useLabels } from '../../i18n'
 import type { Language } from '../../i18n'
 import { NearestStationLayer } from './NearestStationLayer'
+import { createNatureReserveLayer } from './natureReserves'
 import { ShelterFocus, shelterMarker } from './shelters'
 import { createRailwaySelection } from './railwaySelection'
 import { SelectedTrailLayer } from './SelectedTrailLayer'
@@ -202,7 +203,7 @@ function ParkLayersControl({
   onTrailsLoadingRef.current = onTrailsLoadingChange
   const onTrailsVisibleRef = useRef(onTrailsVisibleChange)
   onTrailsVisibleRef.current = onTrailsVisibleChange
-  const layersRef = useRef<{ national: L.GeoJSON; landscape: L.GeoJSON; trails: L.GeoJSON } | null>(null)
+  const layersRef = useRef<{ national: L.GeoJSON; landscape: L.GeoJSON; trails: L.GeoJSON; shelters: L.LayerGroup } | null>(null)
 
   useEffect(() => {
     if (selectedBoundaryId) map.fire('parkselection')
@@ -489,13 +490,12 @@ function ParkLayersControl({
           onTrailsLoadingRef.current(false)
         })
     }
+    map.on('parkselection', closeSelectedRoute)
     routeLayer.on('add', showHikingRoutes)
     routeLayer.on('remove', () => {
       closeSelectedRoute()
       onTrailsVisibleRef.current(false)
     })
-    layersRef.current = { national: nationalLayer, landscape: landscapeLayer, trails: routeLayer }
-    map.on('parkselection', closeSelectedRoute)
 
     const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -508,7 +508,8 @@ function ParkLayersControl({
     })
     const shelterPane = map.createPane('shelter-pane')
     shelterPane.style.zIndex = '453'
-    const syncSheltersWithZoom = () => { shelterPane.style.display = map.getZoom() < detailMinZoom ? 'none' : '' }
+    // Small dots on the overview, full icons closer in.
+    const syncSheltersWithZoom = () => { shelterPane.classList.toggle('is-overview', map.getZoom() < detailMinZoom) }
     syncSheltersWithZoom()
     map.on('zoomend', syncSheltersWithZoom)
     const shelterLayer = L.layerGroup([], { attribution: osmAttribution })
@@ -517,6 +518,9 @@ function ParkLayersControl({
         .then((shelters) => { for (const shelter of shelters) shelterLayer.addLayer(shelterMarker(shelter, () => languageRef.current)) })
         .catch((error: unknown) => console.error('Nie udało się wczytać schronisk.', error))
     })
+
+    layersRef.current = { national: nationalLayer, landscape: landscapeLayer, trails: routeLayer, shelters: shelterLayer }
+    const reserveLayer = createNatureReserveLayer(map, () => languageRef.current)
 
     const gugikAttribution = '&copy; <a href="https://www.geoportal.gov.pl/">GUGiK</a>'
     const orthophoto = L.tileLayer('https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTOFOTOMAPA&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=EPSG:3857&TILEMATRIX=EPSG:3857:{z}&TILEROW={y}&TILECOL={x}', {
@@ -548,8 +552,8 @@ function ParkLayersControl({
       const overlay = (name: string, layer: L.Layer, mark: string, initially = true) =>
         ({ name, layer, active: isActive(layer, initially), icon: `<span class="panel-layer-mark is-${mark}"></span>` })
       const groups = [
-        { group: text.boundaries, collapsed: true, layers: [overlay(text.legendNational, nationalLayer, 'national'), overlay(text.legendLandscape, landscapeLayer, 'landscape')] },
-        { group: text.trailsGroup, collapsed: true, layers: [overlay(text.legendTrails, routeLayer, 'hiking-route', false), overlay(text.shelters, shelterLayer, 'shelter')] },
+        { group: text.boundaries, collapsed: true, layers: [overlay(text.legendNational, nationalLayer, 'national'), overlay(text.legendLandscape, landscapeLayer, 'landscape'), overlay(text.reserves, reserveLayer, 'reserve', false)] },
+        { group: text.trailsGroup, collapsed: true, layers: [overlay(text.legendTrails, routeLayer, 'hiking-route', false), overlay(text.shelters, shelterLayer, 'shelter', false)] },
         { group: text.railGroup, collapsed: true, layers: [overlay(text.railwayLines, railwayTrackLayer, 'railway-line'), overlay(text.railwayStops, railwayStations, 'railway-station')] },
       ]
       panel?.remove()
@@ -564,6 +568,7 @@ function ParkLayersControl({
       panel?.remove()
       showPanelRef.current = null
       shelterLayer.remove()
+      reserveLayer.remove()
       map.off('zoomend', syncSheltersWithZoom)
       railwayTrackLayer.remove()
       railwayTracks.remove()
@@ -617,10 +622,13 @@ function ParkLayersControl({
   }, [language])
 
   useEffect(() => {
-    const trails = layersRef.current?.trails
-    if (!trails) return
-    if (trailsVisible) trails.addTo(map)
-    else trails.remove()
+    const layers = layersRef.current
+    // The layer panel has already switched the trails itself; only the button also switches the huts.
+    if (!layers || map.hasLayer(layers.trails) === trailsVisible) return
+    for (const layer of [layers.trails, layers.shelters]) {
+      if (trailsVisible) layer.addTo(map)
+      else layer.remove()
+    }
   }, [areas, map, trailsVisible])
 
   return null

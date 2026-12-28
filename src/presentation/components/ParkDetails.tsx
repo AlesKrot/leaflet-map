@@ -42,6 +42,7 @@ function ParkAbout({ park }: { park: NationalPark }) {
   return (
     <div className="park-about">
       {data.language !== language && <p className="data-note">{text.otherLanguage}</p>}
+      {data.translated && <p className="data-note">{text.translatedNote}</p>}
       <div lang={data.language}>
         <p>{data.intro}</p>
         {data.sections.map((section) => (

@@ -13,6 +13,17 @@ export interface ProtectedAreaLayers {
   landscape: ProtectedAreaCollection
 }
 
+let reservesRequest: Promise<ProtectedAreaCollection> | null = null
+
+/** About 1,700 reserves; loaded only when the layer is switched on. */
+export function loadNatureReserves(): Promise<ProtectedAreaCollection> {
+  reservesRequest ??= loadGeoJsonAsset<ProtectedAreaCollection>('nature-reserves.geojson.gz').catch((error: unknown) => {
+    reservesRequest = null
+    throw error
+  })
+  return reservesRequest
+}
+
 let areasRequest: Promise<ProtectedAreaLayers> | null = null
 
 // Boundaries are simplified to a 5 m tolerance, with one feature per park.
