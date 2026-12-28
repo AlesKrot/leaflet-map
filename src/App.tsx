@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { NationalPark } from './domain/entities/NationalPark'
 import type { ParkShelter, ParkTrail } from './domain/entities/ParkOverview'
 import { getNationalParks } from './app/dependencies'
@@ -10,6 +10,9 @@ import { RailSearchDialog } from './presentation/components/RailSearchDialog'
 import { labels, LanguageContext, languageNames, useLabels } from './presentation/i18n'
 import type { Language } from './presentation/i18n'
 import './App.css'
+
+// three.js is large, so it loads only when the 3D view is opened.
+const TerrainDialog = lazy(() => import('./presentation/features/terrain/TerrainDialog'))
 
 const nationalParks = getNationalParks.execute()
 const allParks = [...nationalParks, ...landscapeParks]
@@ -220,6 +223,8 @@ function App() {
   const [selection, setSelection] = useState<ParkSelection | null>(null)
   const [selectedTrail, setSelectedTrail] = useState<ParkTrail | null>(null)
   const [trailsVisible, setTrailsVisible] = useState(false)
+  const [terrainOpen, setTerrainOpen] = useState(false)
+  const closeTerrain = useCallback(() => setTerrainOpen(false), [])
   const [stationFocusVersion, setStationFocusVersion] = useState(0)
   const [hoveredPark, setHoveredPark] = useState<NationalPark | null>(null)
   const selectionVersion = useRef(0)
@@ -279,6 +284,7 @@ function App() {
               selectedTrailId={selectedTrail?.id}
               onBack={clearSelection}
               onSelectTrail={setSelectedTrail}
+              onShowTerrain={() => setTerrainOpen(true)}
               onShowShelter={(shelter) => setFocusedShelter({ ...shelter })}
               onShowStation={() => setStationFocusVersion((version) => version + 1)}
             />
@@ -322,6 +328,11 @@ function App() {
         </details>
         <div className="map-source-note">{labels[language].source}</div>
       </section>
+      {terrainOpen && selectedPark && (
+        <Suspense fallback={<div className="terrain-dialog"><p className="terrain-status" role="status"><span className="spinner" aria-hidden="true" /> {labels[language].loadingTerrain}</p></div>}>
+          <TerrainDialog park={selectedPark} selectedTrail={selectedTrail} onClose={closeTerrain} />
+        </Suspense>
+      )}
       {railSearch && <RailSearchDialog destination={railSearch.to} onClose={() => setRailSearch(null)} />}
     </main>
     </LanguageContext.Provider>

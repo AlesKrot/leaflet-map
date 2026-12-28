@@ -4,7 +4,8 @@ import L from 'leaflet'
 import { MapContainer, ZoomControl, useMap } from 'react-leaflet'
 import type { ProtectedAreaLayers, ProtectedAreaProperties } from '../../../infrastructure/data/protectedAreas'
 import { loadProtectedAreas } from '../../../infrastructure/data/protectedAreas'
-import { getHikingRouteColour, loadHikingRoutes, parseHikingRouteTags } from '../../../infrastructure/data/hikingRoutes'
+import { getHikingRouteColour, loadHikingRoutes } from '../../../infrastructure/data/hikingRoutes'
+import type { HikingRouteProperties } from '../../../infrastructure/data/hikingRoutes'
 import { loadRailwayTracks, loadStationsNearTracks, toRailwayStations } from '../../../infrastructure/data/railway'
 import type { NearestStation, ParkShelter, ParkTrail } from '../../../domain/entities/ParkOverview'
 import { getNearestStation, getShelters } from '../../../app/dependencies'
@@ -174,11 +175,13 @@ function ParkLayersControl({
   trailsVisible,
   onTrailsVisibleChange,
   onTrailsLoadingChange,
+  onReservesLoadingChange,
   onSelectPark,
   onClearSelection,
 }: {
   areas: ProtectedAreaLayers | null
   onTrailsLoadingChange: (loading: boolean) => void
+  onReservesLoadingChange: (loading: boolean) => void
   trailsVisible: boolean
   onTrailsVisibleChange: (visible: boolean) => void
   selectedBoundaryId?: string
@@ -199,6 +202,8 @@ function ParkLayersControl({
   onClearRef.current = onClearSelection
   languageRef.current = language
   const showPanelRef = useRef<((language: Language) => void) | null>(null)
+  const onReservesLoadingRef = useRef(onReservesLoadingChange)
+  onReservesLoadingRef.current = onReservesLoadingChange
   const onTrailsLoadingRef = useRef(onTrailsLoadingChange)
   onTrailsLoadingRef.current = onTrailsLoadingChange
   const onTrailsVisibleRef = useRef(onTrailsVisibleChange)
@@ -415,7 +420,7 @@ function ParkLayersControl({
     const routeLayer = L.geoJSON(undefined, {
       pane: 'hiking-route-pane',
       style: (feature) => ({
-        color: getHikingRouteColour(parseHikingRouteTags(String(feature?.properties?.other_tags ?? '')).colour),
+        color: getHikingRouteColour((feature?.properties as HikingRouteProperties | undefined)?.colour),
         renderer: hikingRenderer,
         weight: map.getZoom() < detailMinZoom ? 1.6 : 3,
         opacity: 0.96,
@@ -423,13 +428,11 @@ function ParkLayersControl({
         lineJoin: 'round',
       }),
       onEachFeature: (feature, layer) => {
-        const properties = feature.properties as { name?: string; other_tags?: string } | null
-        if (!properties) return
-        const tags = parseHikingRouteTags(properties.other_tags ?? '')
+        const tags = feature.properties as HikingRouteProperties
         const tooltip = document.createElement('div')
         tooltip.className = 'hiking-route-tooltip-content'
         const title = document.createElement('strong')
-        title.textContent = properties.name?.trim() || labels[languageRef.current].hikingTrail
+        title.textContent = tags.name || labels[languageRef.current].hikingTrail
         tooltip.append(title)
         const metadata = [tags.ref, tags.distance ? `${tags.distance} km` : undefined, tags.from && tags.to ? `${tags.from} → ${tags.to}` : undefined]
           .filter((value): value is string => Boolean(value))
@@ -520,7 +523,7 @@ function ParkLayersControl({
     })
 
     layersRef.current = { national: nationalLayer, landscape: landscapeLayer, trails: routeLayer, shelters: shelterLayer }
-    const reserveLayer = createNatureReserveLayer(map, () => languageRef.current)
+    const reserveLayer = createNatureReserveLayer(map, () => languageRef.current, (loading) => onReservesLoadingRef.current(loading))
 
     const gugikAttribution = '&copy; <a href="https://www.geoportal.gov.pl/">GUGiK</a>'
     const orthophoto = L.tileLayer('https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTOFOTOMAPA&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=EPSG:3857&TILEMATRIX=EPSG:3857:{z}&TILEROW={y}&TILECOL={x}', {
@@ -672,6 +675,7 @@ export function MapCanvas({
   const [dataStatus, setDataStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadError, setLoadError] = useState('')
   const [trailsLoading, setTrailsLoading] = useState(false)
+  const [reservesLoading, setReservesLoading] = useState(false)
   const showsLoading = trailsVisible && trailsLoading
 
   useEffect(() => {
@@ -715,6 +719,7 @@ export function MapCanvas({
           trailsVisible={trailsVisible}
           onTrailsVisibleChange={onTrailsVisibleChange}
           onTrailsLoadingChange={setTrailsLoading}
+          onReservesLoadingChange={setReservesLoading}
           onSelectPark={onSelectPark}
           onClearSelection={onClearSelection}
         />
@@ -743,6 +748,7 @@ export function MapCanvas({
         {showsLoading ? text.loadingTrails : trailsVisible ? text.hideTrails : text.showTrails}
       </button>
       {dataStatus === 'loading' && <div className="map-data-status" role="status">{text.loadingAreas}</div>}
+      {reservesLoading && dataStatus !== 'error' && <div className="map-data-status" role="status"><span className="spinner" aria-hidden="true" /> {text.loadingReserves}</div>}
       {dataStatus === 'error' && (
         <div className="map-data-status is-error" role="alert">
           {text.areasError} {loadError}

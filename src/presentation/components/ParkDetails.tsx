@@ -1,11 +1,12 @@
-import { useContext } from 'react'
+import { Fragment, useContext } from 'react'
 import type { NationalPark } from '../../domain/entities/NationalPark'
 import type { ParkShelter, ParkTrail } from '../../domain/entities/ParkOverview'
-import { getNearestStation, getParkArea, getParkDescription, getParkShelters, getParkTrails } from '../../app/dependencies'
+import { getNearestStation, getParkArea, getParkDescription, getParkShelters, getParkTrails, hasTerrain } from '../../app/dependencies'
 import { useParkData } from '../hooks/useParkData'
 import { formatNumber, LanguageContext, useLabels } from '../i18n'
 import { openRailSearch } from '../railSearch'
 import { shelterKind } from '../shelterKind'
+import { TrailProfile } from './TrailProfile'
 
 function TrailRow({ trail, selected, onSelect }: { trail: ParkTrail; selected: boolean; onSelect: () => void }) {
   const text = useLabels()
@@ -65,6 +66,7 @@ export function ParkDetails({
   onSelectTrail,
   onShowShelter,
   onShowStation,
+  onShowTerrain,
 }: {
   park: NationalPark
   selectedTrailId?: string
@@ -72,6 +74,7 @@ export function ParkDetails({
   onSelectTrail: (trail: ParkTrail | null) => void
   onShowShelter: (shelter: ParkShelter) => void
   onShowStation: () => void
+  onShowTerrain: () => void
 }) {
   const text = useLabels()
   const language = useContext(LanguageContext)
@@ -79,6 +82,7 @@ export function ParkDetails({
   const trails = useParkData(getParkTrails, park.boundaryId)
   const station = useParkData(getNearestStation, park.boundaryId)
   const shelters = useParkData(getParkShelters, park.boundaryId)
+  const terrain = useParkData(hasTerrain, park.boundaryId)
   const trailsKm = trails.data?.reduce((sum, trail) => sum + trail.insideKm, 0)
   const metric = (value: number | undefined, failed: boolean, digits = 0) =>
     value === undefined ? (failed ? '—' : '…') : formatNumber(value, language, digits)
@@ -98,6 +102,7 @@ export function ParkDetails({
         <div><span>{text.trailLength}</span><strong>{metric(trailsKm, trails.failed)} <small>km</small></strong></div>
       </div>
       <p className="data-note">{text.calculated}</p>
+      {terrain.data && <button className="terrain-open" type="button" onClick={onShowTerrain}>{text.openTerrain} <span aria-hidden="true">→</span></button>}
 
       <div className="section-heading"><h2>{text.about}</h2></div>
       <ParkAbout key={language} park={park} />
@@ -139,12 +144,14 @@ export function ParkDetails({
 
       <div className="section-heading"><h2>{text.trailsInPark}</h2></div>
       {trails.data?.map((trail) => (
-        <TrailRow
-          key={trail.id}
-          trail={trail}
-          selected={trail.id === selectedTrailId}
-          onSelect={() => onSelectTrail(trail.id === selectedTrailId ? null : trail)}
-        />
+        <Fragment key={trail.id}>
+          <TrailRow
+            trail={trail}
+            selected={trail.id === selectedTrailId}
+            onSelect={() => onSelectTrail(trail.id === selectedTrailId ? null : trail)}
+          />
+          {terrain.data && trail.id === selectedTrailId && <TrailProfile trail={trail} boundaryId={park.boundaryId} />}
+        </Fragment>
       ))}
       {!trails.data?.length && (
         <div className="data-placeholder">{trails.failed ? text.loadError : trails.data ? text.noTrails : text.loading}</div>

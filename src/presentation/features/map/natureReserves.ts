@@ -6,7 +6,7 @@ import { labels } from '../../i18n'
 import type { Language } from '../../i18n'
 
 /** Nature reserve boundaries. The data loads when the layer is first switched on. */
-export function createNatureReserveLayer(map: L.Map, language: () => Language): L.GeoJSON {
+export function createNatureReserveLayer(map: L.Map, language: () => Language, onLoadingChange: (loading: boolean) => void): L.GeoJSON {
   const pane = map.getPane('reserve-pane') ?? map.createPane('reserve-pane')
   pane.style.zIndex = '415'
   const style: L.PathOptions = { color: '#7b3f8f', weight: 1.6, opacity: 0.95, fillColor: '#a566b8', fillOpacity: 0.32 }
@@ -41,13 +41,17 @@ export function createNatureReserveLayer(map: L.Map, language: () => Language): 
   layer.on('add', () => {
     if (loading || layer.getLayers().length > 0) return
     loading = true
+    onLoadingChange(true)
     loadNatureReserves()
       .then((reserves) => { layer.addData(reserves) })
       .catch((error: unknown) => {
         console.error('Nie udało się wczytać rezerwatów przyrody.', error)
         layer.remove()
       })
-      .finally(() => { loading = false })
+      .finally(() => {
+        loading = false
+        onLoadingChange(false)
+      })
   })
   return layer
 }

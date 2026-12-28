@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import L from 'leaflet'
 import { useMap } from 'react-leaflet'
 import type { ParkTrail } from '../../../domain/entities/ParkOverview'
+import { onProfilePoint } from '../../profilePoint'
 
 export function SelectedTrailLayer({ trail }: { trail: ParkTrail | null }) {
   const map = useMap()
@@ -19,7 +20,16 @@ export function SelectedTrailLayer({ trail }: { trail: ParkTrail | null }) {
     const [west, south, east, north] = trail.insideBounds
     map.closePopup()
     map.flyToBounds([[south, west], [north, east]], { padding: [56, 56], maxZoom: 14, duration: 0.9 })
-    return () => { layer.remove() }
+    const marker = L.circleMarker([0, 0], { pane: 'selected-trail-pane', interactive: false, radius: 8, color: '#183329', weight: 3, fillColor: '#c5e06b', fillOpacity: 1 })
+    const stopFollowing = onProfilePoint((position) => {
+      if (position) marker.setLatLng([position[1], position[0]]).addTo(map).bringToFront()
+      else marker.remove()
+    })
+    return () => {
+      stopFollowing()
+      marker.remove()
+      layer.remove()
+    }
   }, [map, trail])
 
   return null

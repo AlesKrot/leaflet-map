@@ -1,3 +1,4 @@
+import type { Position } from 'geojson'
 import type { NearestStation, ParkShelter, ParkTrail } from '../domain/entities/ParkOverview'
 import { GetNationalParks } from '../application/use-cases/GetNationalParks'
 import { calculateParkArea, findNearestStation, findParkShelters, findParkTrails } from '../application/use-cases/parkOverview'
@@ -5,7 +6,9 @@ import { loadHikingRoutes, toHikingTrails } from '../infrastructure/data/hikingR
 import { loadParkDescription, loadShelters } from '../infrastructure/data/parkInfo'
 import { loadProtectedAreas } from '../infrastructure/data/protectedAreas'
 import { loadRegularTrainStations } from '../infrastructure/data/railway'
+import { loadTerrain } from '../infrastructure/data/terrain'
 import { StaticNationalParkRepository } from '../infrastructure/repositories/StaticNationalParkRepository'
+import { polygonsOf } from '../shared/utils/geo'
 
 export const getNationalParks = new GetNationalParks(new StaticNationalParkRepository())
 
@@ -42,10 +45,15 @@ export const getNearestStation = cachedByPark<NearestStation | null>(async (boun
   return findNearestStation(boundary, stations)
 })
 
+/** All rings of the park boundary, for drawing it as lines. */
+export const getParkBoundaryLines = cachedByPark<Position[][]>(async (boundaryId) => polygonsOf(await loadBoundary(boundaryId)).flat())
+
 export const getParkShelters = cachedByPark<ParkShelter[]>(async (boundaryId) => {
   const [boundary, shelters] = await Promise.all([loadBoundary(boundaryId), loadShelters()])
   return findParkShelters(boundary, shelters)
 })
+
+export const getTerrain = cachedByPark(loadTerrain)
 
 export const getParkDescription = {
   pl: (boundaryId: string) => loadParkDescription(boundaryId, 'pl'),
@@ -55,4 +63,5 @@ export const getParkDescription = {
 
 export { loadShelters as getShelters } from '../infrastructure/data/parkInfo'
 export { loadRegularTrainStations as getTrainStations } from '../infrastructure/data/railway'
+export { hasTerrain } from '../infrastructure/data/terrain'
 export { searchTrains } from '../infrastructure/api/transitous'

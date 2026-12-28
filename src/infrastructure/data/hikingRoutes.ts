@@ -1,26 +1,24 @@
-import type { FeatureCollection, MultiLineString } from 'geojson'
+import type { FeatureCollection, MultiLineString, Position } from 'geojson'
 import type { HikingTrail } from '../../domain/entities/ParkOverview'
 import { loadGeoJsonAsset } from './loadGeoJsonAsset'
 
 export interface HikingRouteProperties {
   osm_id: string
   name?: string
-  type: 'route'
-  other_tags: string
+  ref?: string
+  from?: string
+  to?: string
+  colour?: string
+  distance?: string
 }
 
 export type HikingRouteCollection = FeatureCollection<MultiLineString, HikingRouteProperties>
 
-export interface HikingRouteTags {
-  colour?: string
-  description?: string
-  distance?: string
-  from?: string
-  network?: string
-  operator?: string
-  ref?: string
-  route?: string
-  to?: string
+/** TopoJSON: paths shared by several routes are stored once, as arcs of delta-encoded integers. */
+interface RouteTopology {
+  transform: { scale: [number, number]; translate: [number, number] }
+  arcs: [number, number][][]
+  objects: { routes: { geometries: { arcs: number[][]; properties: HikingRouteProperties }[] } }
 }
 
 const validRouteColours: Record<string, string> = {
@@ -39,19 +37,6 @@ const validRouteColours: Record<string, string> = {
   '#000000': '#292e2b',
 }
 
-export function parseHikingRouteTags(serialized: string): HikingRouteTags {
-  const tags: HikingRouteTags = {}
-  const pairPattern = /"((?:\\.|[^"])*)"=>"((?:\\.|[^"])*)"/g
-  for (const match of serialized.matchAll(pairPattern)) {
-    const key = match[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\')
-    const value = match[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\')
-    if (key in { colour: 1, description: 1, distance: 1, from: 1, network: 1, operator: 1, ref: 1, route: 1, to: 1 }) {
-      tags[key as keyof HikingRouteTags] = value
-    }
-  }
-  return tags
-}
-
 export function getHikingRouteColour(colour?: string): string {
   if (!colour) return '#55635c'
   const value = colour.trim().toLowerCase()
@@ -64,10 +49,37 @@ export function getHikingRouteColour(colour?: string): string {
   return '#55635c'
 }
 
+function toRouteCollection({ transform, arcs, objects }: RouteTopology): HikingRouteCollection {
+  const { scale, translate } = transform
+  const decoded = arcs.map((arc) => {
+    let x = 0
+    let y = 0
+    return arc.map(([dx, dy]): Position => {
+      x += dx
+      y += dy
+      return [Number((x * scale[0] + translate[0]).toFixed(5)), Number((y * scale[1] + translate[1]).toFixed(5))]
+    })
+  })
+  // A negative number means the arc ~n in the opposite direction.
+  const toLine = (line: number[]) => line.flatMap((arc, index) => {
+    const points = arc < 0 ? decoded[~arc].toReversed() : decoded[arc]
+    return index === 0 ? points : points.slice(1)
+  })
+  return {
+    type: 'FeatureCollection',
+    features: objects.routes.geometries.map(({ arcs: lines, properties }) => ({
+      type: 'Feature',
+      properties,
+      geometry: { type: 'MultiLineString', coordinates: lines.map(toLine) },
+    })),
+  }
+}
+
 let routesRequest: Promise<HikingRouteCollection> | null = null
 
 export function loadHikingRoutes(): Promise<HikingRouteCollection> {
-  routesRequest ??= loadGeoJsonAsset<HikingRouteCollection>('hiking-routes.geojson.gz')
+  routesRequest ??= loadGeoJsonAsset<RouteTopology>('hiking-routes.topojson.gz')
+    .then(toRouteCollection)
     .catch((error: unknown) => {
       routesRequest = null
       throw error
@@ -81,17 +93,14 @@ function parseDistanceKm(value?: string): number | undefined {
 }
 
 export function toHikingTrails(routes: HikingRouteCollection): HikingTrail[] {
-  return routes.features.map(({ geometry, properties }) => {
-    const tags = parseHikingRouteTags(properties.other_tags ?? '')
-    return {
-      id: properties.osm_id,
-      name: properties.name?.trim() || undefined,
-      ref: tags.ref,
-      from: tags.from,
-      to: tags.to,
-      colour: getHikingRouteColour(tags.colour),
-      distanceKm: parseDistanceKm(tags.distance),
-      lines: geometry.coordinates,
-    }
-  })
+  return routes.features.map(({ geometry, properties }) => ({
+    id: properties.osm_id,
+    name: properties.name,
+    ref: properties.ref,
+    from: properties.from,
+    to: properties.to,
+    colour: getHikingRouteColour(properties.colour),
+    distanceKm: parseDistanceKm(properties.distance),
+    lines: geometry.coordinates,
+  }))
 }
