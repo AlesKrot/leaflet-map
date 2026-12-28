@@ -6,6 +6,7 @@ import type { ProtectedAreaLayers, ProtectedAreaProperties } from '../../../infr
 import { loadProtectedAreas } from '../../../infrastructure/data/protectedAreas'
 import { getHikingRouteColour, loadHikingRoutes, parseHikingRouteTags } from '../../../infrastructure/data/hikingRoutes'
 import { keepStationsNearTracks, loadRailwayStations, loadRailwayTracks } from '../../../infrastructure/data/railway'
+import { letPointerThroughCanvases } from './clickThroughCanvas'
 import { FullScreen } from 'leaflet.fullscreen'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.fullscreen/dist/Control.FullScreen.css'
@@ -109,6 +110,14 @@ function SelectedParkFocus({
     if (!mainPolygon) return
 
     const bounds = L.geoJSON({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: mainPolygon } } as GeoJsonObject).getBounds()
+    // Light halo under the park outline, so the selected park stands out on any basemap.
+    const haloPane = map.getPane('selected-park-pane') ?? map.createPane('selected-park-pane')
+    haloPane.style.zIndex = '405'
+    const halo = L.geoJSON(features, {
+      pane: 'selected-park-pane',
+      interactive: false,
+      style: { color: '#e4ff7a', weight: 11, opacity: 0.95, fill: false, lineJoin: 'round' },
+    }).addTo(map)
     const content = document.createElement('div')
     content.className = 'park-info-popup'
     const heading = document.createElement('div')
@@ -139,7 +148,13 @@ function SelectedParkFocus({
       let popupPoint: L.LatLng
       if (source === 'map' && mapPoint) {
         popupPoint = L.latLng(mapPoint[0], mapPoint[1])
-        map.flyTo(popupPoint, Math.max(map.getZoom(), 12), { duration: 1.1 })
+        // Show the whole park, but do not zoom out if the user is already closer.
+        const parkBounds = bounds.contains(popupPoint) ? bounds : L.geoJSON(features).getBounds()
+        if (map.getBoundsZoom(parkBounds, false, L.point(84, 84)) > map.getZoom()) {
+          map.flyToBounds(parkBounds, { padding: [42, 42], maxZoom: 12, duration: 1.1 })
+        } else {
+          map.panInside(popupPoint, { paddingTopLeft: [130, 170], paddingBottomRight: [130, 42] })
+        }
       } else if (bounds.isValid()) {
         map.flyToBounds(bounds, { padding: [42, 42], maxZoom: 12, duration: 1.1 })
         popupPoint = bounds.getCenter()
@@ -150,6 +165,7 @@ function SelectedParkFocus({
     return () => {
       cancelAnimationFrame(frame)
       map.closePopup(popup)
+      halo.remove()
     }
   }, [areas, boundaryId, category, description, map, mapPoint, name, onClearSelection, selectionVersion, source])
 
@@ -160,10 +176,10 @@ function parkStyle(category: 'national' | 'landscape', selected: boolean, hovere
   const baseFillOpacity = category === 'national' ? (overview ? 0.75 : 0.32) : (overview ? 0.5 : 0.18)
   return {
     color: selected ? '#183329' : hovered ? '#c5e06b' : category === 'national' ? '#315d4b' : '#866848',
-    weight: selected ? 2.6 : hovered ? 3.1 : category === 'national' ? 2 : 1.7,
+    weight: selected ? 3 : hovered ? 3.1 : category === 'national' ? 2 : 1.7,
     opacity: 1,
-    fillColor: selected ? (category === 'national' ? '#73a77d' : '#d1b987') : hovered ? '#b5cf62' : category === 'national' ? '#73a77d' : '#d1b987',
-    fillOpacity: selected ? 0.17 : hovered ? Math.max(0.34, baseFillOpacity) : baseFillOpacity,
+    fillColor: selected ? '#c5e06b' : hovered ? '#b5cf62' : category === 'national' ? '#73a77d' : '#d1b987',
+    fillOpacity: selected ? 0.42 : hovered ? Math.max(0.34, baseFillOpacity) : baseFillOpacity,
   }
 }
 
@@ -251,11 +267,13 @@ function ParkLayersControl({
       style: () => ({ color: '#fffdf4', weight: 5.2, opacity: 0.94, stroke: map.getZoom() >= detailMinZoom, lineCap: 'round', lineJoin: 'round' }),
     })
     const railwayTrackLayer = L.layerGroup([railwayTrackCasing, railwayTracks])
+    const stationRenderer = L.canvas({ pane: 'railway-station-pane', tolerance: L.Browser.mobile ? 8 : 2 })
     const railwayStations = L.geoJSON(undefined, {
       pane: 'railway-station-pane',
       attribution: 'Stacje kolejowe: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)',
       pointToLayer: (_feature, latlng) => L.circleMarker(latlng, {
         pane: 'railway-station-pane',
+        renderer: stationRenderer,
         radius: 3.2,
         color: '#f7f6ee',
         weight: 1.5,
@@ -374,7 +392,8 @@ function ParkLayersControl({
 
     let routeData: Awaited<ReturnType<typeof loadHikingRoutes>> | null = null
     let routesLoading = false
-    const hikingRenderer = L.canvas({ pane: 'hiking-route-pane' })
+    const hikingRenderer = L.canvas({ pane: 'hiking-route-pane', tolerance: 2 })
+    const stopPointerPassThrough = letPointerThroughCanvases(map, [hikingRenderer, stationRenderer])
     const routeLayer = L.geoJSON(undefined, {
       pane: 'hiking-route-pane',
       style: (feature) => ({
@@ -520,12 +539,15 @@ function ParkLayersControl({
     panel.addTo(map)
 
     return () => {
+      stopPointerPassThrough()
       panel.remove()
       railwayTrackLayer.remove()
       railwayTracks.remove()
       railwayTrackCasing.remove()
       railwayStations.remove()
       routeLayer.remove()
+      hikingRenderer.remove()
+      stationRenderer.remove()
       map.off('zoomend', syncStylesWithZoom)
       map.off('zoomend', syncStationsWithZoom)
       map.off('zoomend', syncHikingRoutes)

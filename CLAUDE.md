@@ -29,7 +29,7 @@ Stack: React 19, TypeScript, Vite 8, Leaflet 1.9, react-leaflet 5. Dependencies 
 - State is in `App`: `view` is `parks | park | route`, `selection` is the chosen park. No router or store.
 - Park metadata joins geometry by `boundaryId` = GeoJSON `kodinspire`. Boundaries are `public/data/{national,landscape}-parks.geojson.gz`: one feature per park, simplified to 5 m (mapshaper), 5 decimals.
 - Park boundaries all load at startup. Below zoom 8 (`detailMinZoom`) is the overview: stronger park fill, thin rail, no trails. Trails load at zoom >= 8; stations render at zoom >= 11 and are filtered to within 250 m of a track.
-- Trails draw on canvas; parks, rail and stations are SVG. Pane z-index: parks 410, rail 420/421, trails 430, selected route 440, stations 450.
+- Trails and stations draw on canvas; parks and rail are SVG. Any new canvas renderer must be passed to `letPointerThroughCanvases` (`clickThroughCanvas.ts`), or it blocks clicks on parks. Pane z-index: selected park halo 405, parks 410, rail 420/421, trails 430, selected route 440, stations 450.
 - Trail attributes are in the OSM `other_tags` string; use `parseHikingRouteTags`.
 - Window events `szlak:poland-overview` and `szlak:open-rail-search` drive reset and the rail dialog; the map event `parkselection` clears station/trail selection.
 - Basemaps: OSM (default) and OpenTopoMap (XYZ), GUGiK orthophoto (WMTS, EPSG:3857), GUGiK topo (WMS, EPSG:4326 only). The two GUGiK layers satisfy the assignment's WMS/WMTS requirement; keep them.
@@ -37,7 +37,6 @@ Stack: React 19, TypeScript, Vite 8, Leaflet 1.9, react-leaflet 5. Dependencies 
 
 ## Known issues (delete each when fixed)
 - `starterRoutes` has 3 names without geometry, so the route view shows only placeholders and the elevation and decorator plugins never run.
-- The language picker is hidden below 700 px.
 - Many UI strings, and all map strings, are hardcoded in Polish outside `labels`.
 
 ## Rules
