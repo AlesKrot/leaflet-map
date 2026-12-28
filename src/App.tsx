@@ -1,13 +1,13 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { NationalPark } from './domain/entities/NationalPark'
-import type { ParkTrail } from './domain/entities/ParkOverview'
-import { getNationalParks, getNearestStation, getParkArea, getParkTrails } from './app/dependencies'
+import type { ParkShelter, ParkTrail } from './domain/entities/ParkOverview'
+import { getNationalParks } from './app/dependencies'
 import { filterNationalParks } from './application/use-cases/filterNationalParks'
 import { landscapeParks } from './infrastructure/data/landscapeParks'
 import { MapCanvas } from './presentation/features/map/MapCanvas'
-import { useParkData } from './presentation/hooks/useParkData'
-import { formatNumber, labels, LanguageContext, languageNames, useLabels } from './presentation/i18n'
+import { ParkDetails } from './presentation/components/ParkDetails'
+import { RailSearchDialog } from './presentation/components/RailSearchDialog'
+import { labels, LanguageContext, languageNames, useLabels } from './presentation/i18n'
 import type { Language } from './presentation/i18n'
 import './App.css'
 
@@ -53,6 +53,7 @@ function ParkRow({
   onSelect: () => void
   onHover: (park: NationalPark | null) => void
 }) {
+  const text = useLabels()
   return (
     <button
       type="button"
@@ -67,9 +68,9 @@ function ParkRow({
       <span className="park-symbol" aria-hidden="true">✳</span>
       <span className="park-row-copy">
         <span className="park-name">{park.name}</span>
-        <span className="park-region">{park.voivodeships.join(' · ') || 'Park krajobrazowy'}</span>
+        <span className="park-region">{park.voivodeships.join(' · ') || text.landscapePark}</span>
       </span>
-      {park.category === 'national' && <span className="park-type-badge">NARODOWY</span>}
+      {park.category === 'national' && <span className="park-type-badge">{text.national}</span>}
       <span className="park-arrow" aria-hidden="true">↗</span>
     </button>
   )
@@ -98,13 +99,13 @@ function ParkDirectory({
         groups.set(voivodeship, group)
       }
       if (park.voivodeships.length === 0) {
-        const group = groups.get('Pozostałe') ?? []
+        const group = groups.get(text.otherRegions) ?? []
         group.push(park)
-        groups.set('Pozostałe', group)
+        groups.set(text.otherRegions, group)
       }
     }
     return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b, 'pl'))
-  }, [visibleParks])
+  }, [text, visibleParks])
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -159,7 +160,7 @@ function ParkDirectory({
           <section className="park-group" key={voivodeship}>
             <button type="button" className="region-heading" aria-expanded={!groupCollapsed(voivodeship)} onClick={() => toggleGroup(voivodeship)}>
               <span><span className={`region-caret${groupCollapsed(voivodeship) ? ' is-collapsed' : ''}`}>⌄</span> {voivodeship.toLocaleUpperCase('pl-PL')}</span>
-              <span>{parks.length.toString().padStart(2, '0')} PARKI · NARODOWE: {parks.filter((park) => park.category === 'national').length.toString().padStart(2, '0')}</span>
+              <span>{parks.length.toString().padStart(2, '0')} {text.regionCount} · {text.regionNational}: {parks.filter((park) => park.category === 'national').length.toString().padStart(2, '0')}</span>
             </button>
             {!groupCollapsed(voivodeship) && parks.map((park) => (
               <ParkRow
@@ -172,129 +173,11 @@ function ParkDirectory({
             ))}
           </section>
         ))}
-        {visibleParks.length === 0 && <p className="empty-state">Nie znaleziono parku dla „{query}”.</p>}
+        {visibleParks.length === 0 && <p className="empty-state">{text.noPark} {query}</p>}
       </div>
 
       <p className="panel-footnote">{text.hint}</p>
     </>
-  )
-}
-
-function TrailRow({ trail, selected, onSelect }: { trail: ParkTrail; selected: boolean; onSelect: () => void }) {
-  const text = useLabels()
-  const language = useContext(LanguageContext)
-  const route = trail.from && trail.to ? `${trail.from} → ${trail.to}` : undefined
-  const name = trail.name ?? route ?? text.hikingTrail
-  return (
-    <button type="button" className={`trail-row${selected ? ' is-selected' : ''}`} aria-pressed={selected} onClick={onSelect}>
-      <span className="trail-colour" style={{ background: trail.colour }} aria-hidden="true" />
-      <span className="trail-copy">
-        <span className="trail-name">{name}</span>
-        {route && route !== name && <span className="trail-meta">{route}</span>}
-        <span className="trail-meta">
-          {[
-            `${formatNumber(trail.insideKm, language)} km ${text.inPark}`,
-            trail.distanceKm !== undefined && `${text.total} ${formatNumber(trail.distanceKm, language)} km`,
-            trail.ref,
-          ].filter(Boolean).join(' · ')}
-        </span>
-      </span>
-    </button>
-  )
-}
-
-function ParkDetails({
-  park,
-  selectedTrailId,
-  onBack,
-  onSelectTrail,
-  onShowStation,
-}: {
-  park: NationalPark
-  selectedTrailId?: string
-  onBack: () => void
-  onSelectTrail: (trail: ParkTrail | null) => void
-  onShowStation: () => void
-}) {
-  const text = useLabels()
-  const language = useContext(LanguageContext)
-  const area = useParkData(getParkArea, park.boundaryId)
-  const trails = useParkData(getParkTrails, park.boundaryId)
-  const station = useParkData(getNearestStation, park.boundaryId)
-  const trailsKm = trails.data?.reduce((sum, trail) => sum + trail.insideKm, 0)
-  const metric = (value: number | undefined, failed: boolean, digits = 0) =>
-    value === undefined ? (failed ? '—' : '…') : formatNumber(value, language, digits)
-
-  return (
-    <>
-      <button className="text-back" type="button" onClick={onBack}>← {text.all}</button>
-      <div className="detail-title-block">
-        <p className="eyebrow">{(park.category === 'national' ? text.nationalPark : text.landscapePark).toLocaleUpperCase(language)}</p>
-        <h1>{park.name}</h1>
-        <p className="location-label">{park.voivodeships.join(' / ')}</p>
-      </div>
-      <div className="section-rule" />
-      <p className="detail-lead">{park.description}</p>
-
-      <div className="metric-grid">
-        <div><span>{text.area}</span><strong>{metric(area.data, area.failed)} <small>km²</small></strong></div>
-        <div><span>{text.trailCount}</span><strong>{metric(trails.data?.length, trails.failed)}</strong></div>
-        <div><span>{text.trailLength}</span><strong>{metric(trailsKm, trails.failed)} <small>km</small></strong></div>
-      </div>
-      <p className="data-note">{text.calculated}</p>
-
-      <div className="rail-card">
-        <p className="eyebrow">{text.nearestStation}</p>
-        {station.data ? (
-          <>
-            <h2>{station.data.name}</h2>
-            <p>{station.data.distanceKm < 0.05 ? text.insidePark : `${formatNumber(station.data.distanceKm, language)} km ${text.toPark}`}</p>
-          </>
-        ) : <p>{station.failed ? text.loadError : station.data === null ? text.noStation : text.loading}</p>}
-        <div className="rail-actions">
-          {station.data && <button type="button" className="rail-search" onClick={onShowStation}>{text.showOnMap}</button>}
-          <button type="button" className="rail-search" onClick={() => window.dispatchEvent(new Event('szlak:open-rail-search'))}>{text.searchRail}</button>
-        </div>
-      </div>
-
-      <div className="section-heading"><h2>{text.trailsInPark}</h2></div>
-      {trails.data?.map((trail) => (
-        <TrailRow
-          key={trail.id}
-          trail={trail}
-          selected={trail.id === selectedTrailId}
-          onSelect={() => onSelectTrail(trail.id === selectedTrailId ? null : trail)}
-        />
-      ))}
-      {!trails.data?.length && (
-        <div className="data-placeholder">{trails.failed ? text.loadError : trails.data ? text.noTrails : text.loading}</div>
-      )}
-    </>
-  )
-}
-
-function RailSearchDialog({ onClose }: { onClose: () => void }) {
-  const text = useLabels()
-  const [travelDate, setTravelDate] = useState(() => new Date().toISOString().slice(0, 10))
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    window.open('https://koleo.pl/', '_blank', 'noopener,noreferrer')
-  }
-  return (
-    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section className="rail-dialog" role="dialog" aria-modal="true" aria-labelledby="rail-dialog-title">
-        <button className="dialog-close" type="button" aria-label={text.cancel} onClick={onClose}>×</button>
-        <p className="eyebrow">{text.rail}</p>
-        <h2 id="rail-dialog-title">{text.searchRail}</h2>
-        <form onSubmit={submit}>
-          <label>{text.from}<input name="from" autoComplete="off" required placeholder="np. Warszawa Centralna" /></label>
-          <label>{text.to}<input name="to" autoComplete="off" required placeholder="np. Zakopane" /></label>
-          <label>{text.date}<input name="date" type="date" required value={travelDate} min={new Date().toISOString().slice(0, 10)} onChange={(event) => setTravelDate(event.target.value)} /></label>
-          <p className="rail-dialog-note">{text.railNote}</p>
-          <button type="submit" className="rail-dialog-submit">{text.find} <span>↗</span></button>
-        </form>
-      </section>
-    </div>
   )
 }
 
@@ -330,7 +213,9 @@ function App() {
     const stored = localStorage.getItem('szlak-language')
     return stored === 'be' || stored === 'en' ? stored : 'pl'
   })
-  const [railSearchOpen, setRailSearchOpen] = useState(false)
+  const [railSearch, setRailSearch] = useState<{ to: string } | null>(null)
+  const [focusedShelter, setFocusedShelter] = useState<ParkShelter | null>(null)
+  const [legendOpen] = useState(() => !window.matchMedia('(max-width: 700px)').matches)
   const [overviewVersion, setOverviewVersion] = useState(0)
   const [selection, setSelection] = useState<ParkSelection | null>(null)
   const [selectedTrail, setSelectedTrail] = useState<ParkTrail | null>(null)
@@ -352,7 +237,7 @@ function App() {
       setHoveredPark(null)
       setOverviewVersion((version) => version + 1)
     }
-    const handleRailSearch = () => setRailSearchOpen(true)
+    const handleRailSearch = (event: Event) => setRailSearch({ to: event instanceof CustomEvent ? String(event.detail ?? '') : '' })
     window.addEventListener('szlak:poland-overview', handleOverview)
     window.addEventListener('szlak:open-rail-search', handleRailSearch)
     return () => {
@@ -394,13 +279,14 @@ function App() {
               selectedTrailId={selectedTrail?.id}
               onBack={clearSelection}
               onSelectTrail={setSelectedTrail}
+              onShowShelter={(shelter) => setFocusedShelter({ ...shelter })}
               onShowStation={() => setStationFocusVersion((version) => version + 1)}
             />
           ) : <ParkDirectory selectedPark={selectedPark} onSelect={selectPark} onHoverPark={setHoveredPark} />}
         </div>
       </aside>
 
-      <section className="map-stage" aria-label="Interaktywna mapa Polski">
+      <section className="map-stage" aria-label={labels[language].mapLabel}>
         <MapCanvas
           overviewVersion={overviewVersion}
           selectedBoundaryId={selectedPark?.boundaryId}
@@ -412,26 +298,30 @@ function App() {
           hoveredCategory={hoveredPark?.category}
           selectedTrail={selectedTrail}
           stationFocusVersion={stationFocusVersion}
+          focusedShelter={focusedShelter}
           trailsVisible={trailsVisible}
           onTrailsVisibleChange={setTrailsVisible}
           onSelectPark={selectParkByBoundary}
           onClearSelection={clearSelection}
         />
-        <button className="map-context-card" type="button" onClick={() => window.dispatchEvent(new Event('szlak:poland-overview'))}>
+        <button className={`map-context-card${selection ? ' has-park' : ''}`} type="button" onClick={() => window.dispatchEvent(new Event('szlak:poland-overview'))}>
           <span>{labels[language].atlas}</span>
-          <strong>{selectedPark?.name ?? '23 narodowe · 126 krajobrazowych'}</strong>
+          <strong>{selectedPark?.name ?? labels[language].overviewCount}</strong>
         </button>
-        <div className="map-legend">
-          <span className="legend-kicker">LEGENDA</span>
-          <span><i className="legend-dot" /> {labels[language].legendNational}</span>
-          <span><i className="legend-landscape" /> {labels[language].legendLandscape}</span>
-          <span><i className="legend-hiking-route" /> {labels[language].legendTrails}</span>
-          <span><i className="legend-railway-line" /> Linie kolejowe</span>
-          <span><i className="legend-railway-station" /> Stacje i przystanki</span>
-        </div>
-        <div className="map-source-note">Parki · przekazany GeoJSON · szlaki i kolej: OpenStreetMap (ODbL)</div>
+        <details className="map-legend" open={legendOpen}>
+          <summary>{labels[language].legend}</summary>
+          <div className="legend-items">
+            <span><i className="legend-dot" /> {labels[language].legendNational}</span>
+            <span><i className="legend-landscape" /> {labels[language].legendLandscape}</span>
+            <span><i className="legend-hiking-route" /> {labels[language].legendTrails}</span>
+            <span><i className="legend-shelter" /> {labels[language].shelters}</span>
+            <span><i className="legend-railway-line" /> {labels[language].railwayLines}</span>
+            <span><i className="legend-railway-station" /> {labels[language].railwayStops}</span>
+          </div>
+        </details>
+        <div className="map-source-note">{labels[language].source}</div>
       </section>
-      {railSearchOpen && <RailSearchDialog onClose={() => setRailSearchOpen(false)} />}
+      {railSearch && <RailSearchDialog destination={railSearch.to} onClose={() => setRailSearch(null)} />}
     </main>
     </LanguageContext.Provider>
   )

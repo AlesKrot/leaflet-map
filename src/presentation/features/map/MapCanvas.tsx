@@ -6,10 +6,12 @@ import type { ProtectedAreaLayers, ProtectedAreaProperties } from '../../../infr
 import { loadProtectedAreas } from '../../../infrastructure/data/protectedAreas'
 import { getHikingRouteColour, loadHikingRoutes, parseHikingRouteTags } from '../../../infrastructure/data/hikingRoutes'
 import { loadRailwayTracks, loadStationsNearTracks, toRailwayStations } from '../../../infrastructure/data/railway'
-import type { NearestStation, ParkTrail } from '../../../domain/entities/ParkOverview'
-import { getNearestStation } from '../../../app/dependencies'
-import { LanguageContext, useLabels } from '../../i18n'
+import type { NearestStation, ParkShelter, ParkTrail } from '../../../domain/entities/ParkOverview'
+import { getNearestStation, getShelters } from '../../../app/dependencies'
+import { LanguageContext, labels, useLabels } from '../../i18n'
+import type { Language } from '../../i18n'
 import { NearestStationLayer } from './NearestStationLayer'
+import { ShelterFocus, shelterMarker } from './shelters'
 import { createRailwaySelection } from './railwaySelection'
 import { SelectedTrailLayer } from './SelectedTrailLayer'
 import { letPointerThroughCanvases } from './clickThroughCanvas'
@@ -20,6 +22,8 @@ import 'leaflet-panel-layers'
 import 'leaflet-panel-layers/dist/leaflet-panel-layers.src.css'
 
 const polandOverview: [number, number] = [52.1, 19.4]
+// One wording for all OSM layers, so Leaflet shows it once.
+const osmAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)'
 const stationWaitMs = 1500
 const polandBounds = L.latLngBounds([49, 14.1], [54.9, 24.2])
 const railwayStationsMinZoom = 11
@@ -51,20 +55,21 @@ function PolandOverviewFocus({ version }: { version: number }) {
 
 function FullScreenControl() {
   const map = useMap()
+  const text = useLabels()
 
   useEffect(() => {
     const control = new FullScreen({
       position: 'topright',
       forceSeparateButton: true,
-      title: 'Pełny ekran',
-      titleCancel: 'Zamknij pełny ekran',
+      title: text.fullscreen,
+      titleCancel: text.exitFullscreen,
     })
 
     map.addControl(control)
     return () => {
       control.remove()
     }
-  }, [map])
+  }, [map, text])
 
   return null
 }
@@ -120,9 +125,11 @@ function SelectedParkFocus({
       map.invalidateSize({ pan: false })
       const clicked = source === 'map' && mapPoint ? L.latLng(mapPoint[0], mapPoint[1]) : null
       const parkBounds = withStation(map, clicked && !bounds.contains(clicked) ? L.geoJSON(features).getBounds() : bounds, station)
+      // The station label stands above its icon and must not be cut off by the edge of the map.
+      const top = station && station.position[1] > bounds.getCenter().lat ? 132 : 56
       // After a click on the map, do not zoom out if the user is already closer.
-      if (clicked && map.getBoundsZoom(parkBounds, false, L.point(112, 112)) <= map.getZoom()) return
-      map.flyToBounds(parkBounds, { padding: [56, 56], maxZoom: 12, duration: 1.1 })
+      if (clicked && map.getBoundsZoom(parkBounds, false, L.point(112, top + 56)) <= map.getZoom()) return
+      map.flyToBounds(parkBounds, { paddingTopLeft: [56, top], paddingBottomRight: [56, 56], maxZoom: 12, duration: 1.1 })
     }
     // The station decides the view, but slow data must not hold the map back.
     const timeout = new Promise<null>((resolve) => { setTimeout(resolve, stationWaitMs, null) })
@@ -165,10 +172,12 @@ function ParkLayersControl({
   hoveredCategory,
   trailsVisible,
   onTrailsVisibleChange,
+  onTrailsLoadingChange,
   onSelectPark,
   onClearSelection,
 }: {
   areas: ProtectedAreaLayers | null
+  onTrailsLoadingChange: (loading: boolean) => void
   trailsVisible: boolean
   onTrailsVisibleChange: (visible: boolean) => void
   selectedBoundaryId?: string
@@ -188,6 +197,9 @@ function ParkLayersControl({
   onSelectRef.current = onSelectPark
   onClearRef.current = onClearSelection
   languageRef.current = language
+  const showPanelRef = useRef<((language: Language) => void) | null>(null)
+  const onTrailsLoadingRef = useRef(onTrailsLoadingChange)
+  onTrailsLoadingRef.current = onTrailsLoadingChange
   const onTrailsVisibleRef = useRef(onTrailsVisibleChange)
   onTrailsVisibleRef.current = onTrailsVisibleChange
   const layersRef = useRef<{ national: L.GeoJSON; landscape: L.GeoJSON; trails: L.GeoJSON } | null>(null)
@@ -237,7 +249,7 @@ function ParkLayersControl({
         const overview = map.getZoom() < detailMinZoom
         return { color: '#347d8d', weight: overview ? 1 : 2.5, opacity: overview ? 0.55 : 0.98, lineCap: 'round', lineJoin: 'round', className: 'railway-track-line' }
       },
-      attribution: 'Dane kolejowe: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)',
+      attribution: osmAttribution,
     })
     const railwayTrackCasing = L.geoJSON(undefined, {
       pane: 'railway-casing-pane',
@@ -273,7 +285,7 @@ function ParkLayersControl({
     const stationRenderer = L.canvas({ pane: 'railway-station-pane', tolerance: L.Browser.mobile ? 8 : 2 })
     const railwayStations = L.geoJSON(undefined, {
       pane: 'railway-station-pane',
-      attribution: 'Stacje kolejowe: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)',
+      attribution: osmAttribution,
       pointToLayer: (_feature, latlng) => L.circleMarker(latlng, {
         pane: 'railway-station-pane',
         renderer: stationRenderer,
@@ -416,7 +428,7 @@ function ParkLayersControl({
         const tooltip = document.createElement('div')
         tooltip.className = 'hiking-route-tooltip-content'
         const title = document.createElement('strong')
-        title.textContent = properties.name?.trim() || 'Szlak pieszy'
+        title.textContent = properties.name?.trim() || labels[languageRef.current].hikingTrail
         tooltip.append(title)
         const metadata = [tags.ref, tags.distance ? `${tags.distance} km` : undefined, tags.from && tags.to ? `${tags.from} → ${tags.to}` : undefined]
           .filter((value): value is string => Boolean(value))
@@ -456,12 +468,13 @@ function ParkLayersControl({
         layer.on('mouseout', () => { if (selectedRouteLayer !== layer) setRouteWeight(3, 0.96) })
       },
       bubblingMouseEvents: false,
-      attribution: 'Szlaki piesze: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)',
+      attribution: osmAttribution,
     })
     const showHikingRoutes = () => {
       onTrailsVisibleRef.current(true)
       if (routeData || routesLoading) return
       routesLoading = true
+      onTrailsLoadingRef.current(true)
       void loadHikingRoutes()
         .then((data) => {
           routeData = data
@@ -471,7 +484,10 @@ function ParkLayersControl({
           console.error('Nie udało się wczytać szlaków pieszych.', error)
           routeLayer.remove()
         })
-        .finally(() => { routesLoading = false })
+        .finally(() => {
+          routesLoading = false
+          onTrailsLoadingRef.current(false)
+        })
     }
     routeLayer.on('add', showHikingRoutes)
     routeLayer.on('remove', () => {
@@ -483,18 +499,30 @@ function ParkLayersControl({
 
     const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      attribution: osmAttribution,
     })
     const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
       subdomains: ['a', 'b', 'c'],
       maxZoom: 17,
       attribution: 'Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Map style: &copy; <a href="https://opentopomap.org/">OpenTopoMap</a> (CC-BY-SA)',
     })
+    const shelterPane = map.createPane('shelter-pane')
+    shelterPane.style.zIndex = '453'
+    const syncSheltersWithZoom = () => { shelterPane.style.display = map.getZoom() < detailMinZoom ? 'none' : '' }
+    syncSheltersWithZoom()
+    map.on('zoomend', syncSheltersWithZoom)
+    const shelterLayer = L.layerGroup([], { attribution: osmAttribution })
+    shelterLayer.once('add', () => {
+      getShelters()
+        .then((shelters) => { for (const shelter of shelters) shelterLayer.addLayer(shelterMarker(shelter, () => languageRef.current)) })
+        .catch((error: unknown) => console.error('Nie udało się wczytać schronisk.', error))
+    })
+
     const gugikAttribution = '&copy; <a href="https://www.geoportal.gov.pl/">GUGiK</a>'
     const orthophoto = L.tileLayer('https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTOFOTOMAPA&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=EPSG:3857&TILEMATRIX=EPSG:3857:{z}&TILEROW={y}&TILECOL={x}', {
       maxZoom: 19,
       bounds: polandBounds,
-      attribution: `Ortofotomapa: ${gugikAttribution}`,
+      attribution: gugikAttribution,
     })
     // This service does not offer EPSG:3857, so tiles are requested in EPSG:4326.
     const gugikTopo = L.tileLayer.wms('https://mapy.geoportal.gov.pl/wss/service/img/guest/TOPO/MapServer/WMSServer', {
@@ -504,47 +532,39 @@ function ParkLayersControl({
       crs: L.CRS.EPSG4326,
       maxZoom: 19,
       bounds: polandBounds,
-      attribution: `Mapa topograficzna: ${gugikAttribution}`,
+      attribution: gugikAttribution,
     })
-    const panel = L.control.panelLayers(
-      [
-        { name: 'Mapa podstawowa', layer: osm, active: true },
-        { name: 'Mapa turystyczna · OpenTopoMap', layer: topo },
-        { name: 'Ortofotomapa · GUGiK WMTS', layer: orthophoto },
-        { name: 'Mapa topograficzna · GUGiK WMS', layer: gugikTopo },
-      ],
-      [
-        {
-          group: 'Granice parków',
-          collapsed: true,
-          layers: [
-            { name: 'Parki narodowe', layer: nationalLayer, active: true, icon: '<span class="panel-layer-mark is-national"></span>' },
-            { name: 'Parki krajobrazowe', layer: landscapeLayer, active: true, icon: '<span class="panel-layer-mark is-landscape"></span>' },
-          ],
-        },
-        {
-          group: 'Szlaki piesze',
-          collapsed: true,
-          layers: [
-            { name: 'Szlaki turystyczne · kolory PTTK', layer: routeLayer, icon: '<span class="panel-layer-mark is-hiking-route"></span>' },
-          ],
-        },
-        {
-          group: 'Dojazd koleją',
-          collapsed: true,
-          layers: [
-            { name: 'Linie kolejowe', layer: railwayTrackLayer, active: true, icon: '<span class="panel-layer-mark is-railway-line"></span>' },
-            { name: 'Stacje i przystanki', layer: railwayStations, active: true, icon: '<span class="panel-layer-mark is-railway-station"></span>' },
-          ],
-        },
-      ],
-      { title: 'Warstwy mapy', position: 'topright', collapsed: true, collapsibleGroups: true },
-    )
-    panel.addTo(map)
+    let panel: L.Control | null = null
+    const showPanel = (panelLanguage: Language) => {
+      const text = labels[panelLanguage]
+      const firstTime = !panel
+      const isActive = (layer: L.Layer, initially: boolean) => firstTime ? initially : map.hasLayer(layer)
+      const base = [
+        { name: text.baseMap, layer: osm, active: isActive(osm, true) },
+        { name: `${text.outdoorMap} · OpenTopoMap`, layer: topo, active: isActive(topo, false) },
+        { name: `${text.orthophoto} · GUGiK WMTS`, layer: orthophoto, active: isActive(orthophoto, false) },
+        { name: `${text.topoMap} · GUGiK WMS`, layer: gugikTopo, active: isActive(gugikTopo, false) },
+      ]
+      const overlay = (name: string, layer: L.Layer, mark: string, initially = true) =>
+        ({ name, layer, active: isActive(layer, initially), icon: `<span class="panel-layer-mark is-${mark}"></span>` })
+      const groups = [
+        { group: text.boundaries, collapsed: true, layers: [overlay(text.legendNational, nationalLayer, 'national'), overlay(text.legendLandscape, landscapeLayer, 'landscape')] },
+        { group: text.trailsGroup, collapsed: true, layers: [overlay(text.legendTrails, routeLayer, 'hiking-route', false), overlay(text.shelters, shelterLayer, 'shelter')] },
+        { group: text.railGroup, collapsed: true, layers: [overlay(text.railwayLines, railwayTrackLayer, 'railway-line'), overlay(text.railwayStops, railwayStations, 'railway-station')] },
+      ]
+      panel?.remove()
+      panel = L.control.panelLayers(base, groups, { title: text.layers, position: 'topright', collapsed: true, collapsibleGroups: true })
+      panel.addTo(map)
+    }
+    showPanel(languageRef.current)
+    showPanelRef.current = showPanel
 
     return () => {
       stopPointerPassThrough()
-      panel.remove()
+      panel?.remove()
+      showPanelRef.current = null
+      shelterLayer.remove()
+      map.off('zoomend', syncSheltersWithZoom)
       railwayTrackLayer.remove()
       railwayTracks.remove()
       railwayTrackCasing.remove()
@@ -589,6 +609,13 @@ function ParkLayersControl({
     }
   }, [hoveredBoundaryId, hoveredCategory, map, selectedBoundaryId, selectedCategory])
 
+  const shownLanguage = useRef(language)
+  useEffect(() => {
+    if (shownLanguage.current === language) return
+    shownLanguage.current = language
+    showPanelRef.current?.(language)
+  }, [language])
+
   useEffect(() => {
     const trails = layersRef.current?.trails
     if (!trails) return
@@ -611,6 +638,7 @@ export function MapCanvas({
   hoveredCategory,
   selectedTrail,
   stationFocusVersion,
+  focusedShelter,
   trailsVisible,
   onTrailsVisibleChange,
   onSelectPark,
@@ -626,6 +654,7 @@ export function MapCanvas({
   hoveredCategory?: 'national' | 'landscape'
   selectedTrail: ParkTrail | null
   stationFocusVersion: number
+  focusedShelter: ParkShelter | null
   trailsVisible: boolean
   onTrailsVisibleChange: (visible: boolean) => void
   onSelectPark: (boundaryId: string, category: 'national' | 'landscape', mapPoint: [number, number]) => void
@@ -634,6 +663,8 @@ export function MapCanvas({
   const [areas, setAreas] = useState<ProtectedAreaLayers | null>(null)
   const [dataStatus, setDataStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadError, setLoadError] = useState('')
+  const [trailsLoading, setTrailsLoading] = useState(false)
+  const showsLoading = trailsVisible && trailsLoading
 
   useEffect(() => {
     let active = true
@@ -662,9 +693,9 @@ export function MapCanvas({
         zoomControl={false}
         scrollWheelZoom
         className="leaflet-map"
-        aria-label="Mapa Polski"
+        aria-label={text.mapLabel}
       >
-        <ZoomControl position="topright" />
+        <ZoomControl key={text.zoomIn} position="topright" zoomInTitle={text.zoomIn} zoomOutTitle={text.zoomOut} />
         <InitialPolandView />
         <PolandOverviewFocus version={overviewVersion} />
         <ParkLayersControl
@@ -675,6 +706,7 @@ export function MapCanvas({
           hoveredCategory={hoveredCategory}
           trailsVisible={trailsVisible}
           onTrailsVisibleChange={onTrailsVisibleChange}
+          onTrailsLoadingChange={setTrailsLoading}
           onSelectPark={onSelectPark}
           onClearSelection={onClearSelection}
         />
@@ -688,22 +720,24 @@ export function MapCanvas({
         />
         <NearestStationLayer areas={areas} selectedBoundaryId={selectedBoundaryId} focusVersion={stationFocusVersion} />
         <SelectedTrailLayer trail={selectedTrail} />
+        <ShelterFocus shelter={focusedShelter} />
         <FullScreenControl />
       </MapContainer>
       <button
         type="button"
         className={`trails-toggle${trailsVisible ? ' is-active' : ''}`}
         aria-pressed={trailsVisible}
+        aria-busy={showsLoading}
         disabled={!areas}
         onClick={() => onTrailsVisibleChange(!trailsVisible)}
       >
-        <span className="trails-toggle-mark" aria-hidden="true" />
-        {trailsVisible ? text.hideTrails : text.showTrails}
+        <span className={showsLoading ? 'spinner' : 'trails-toggle-mark'} aria-hidden="true" />
+        {showsLoading ? text.loadingTrails : trailsVisible ? text.hideTrails : text.showTrails}
       </button>
-      {dataStatus === 'loading' && <div className="map-data-status" role="status">Ładowanie granic parków…</div>}
+      {dataStatus === 'loading' && <div className="map-data-status" role="status">{text.loadingAreas}</div>}
       {dataStatus === 'error' && (
         <div className="map-data-status is-error" role="alert">
-          Nie udało się wczytać granic parków. {loadError}
+          {text.areasError} {loadError}
         </div>
       )}
     </div>

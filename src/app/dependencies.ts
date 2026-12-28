@@ -1,7 +1,8 @@
-import type { NearestStation, ParkTrail } from '../domain/entities/ParkOverview'
+import type { NearestStation, ParkShelter, ParkTrail } from '../domain/entities/ParkOverview'
 import { GetNationalParks } from '../application/use-cases/GetNationalParks'
-import { calculateParkArea, findNearestStation, findParkTrails } from '../application/use-cases/parkOverview'
+import { calculateParkArea, findNearestStation, findParkShelters, findParkTrails } from '../application/use-cases/parkOverview'
 import { loadHikingRoutes, toHikingTrails } from '../infrastructure/data/hikingRoutes'
+import { loadParkDescription, loadShelters } from '../infrastructure/data/parkInfo'
 import { loadProtectedAreas } from '../infrastructure/data/protectedAreas'
 import { loadRegularTrainStations } from '../infrastructure/data/railway'
 import { StaticNationalParkRepository } from '../infrastructure/repositories/StaticNationalParkRepository'
@@ -40,3 +41,18 @@ export const getNearestStation = cachedByPark<NearestStation | null>(async (boun
   const [boundary, stations] = await Promise.all([loadBoundary(boundaryId), loadRegularTrainStations()])
   return findNearestStation(boundary, stations)
 })
+
+export const getParkShelters = cachedByPark<ParkShelter[]>(async (boundaryId) => {
+  const [boundary, shelters] = await Promise.all([loadBoundary(boundaryId), loadShelters()])
+  return findParkShelters(boundary, shelters)
+})
+
+export const getParkDescription = {
+  pl: (boundaryId: string) => loadParkDescription(boundaryId, 'pl'),
+  be: (boundaryId: string) => loadParkDescription(boundaryId, 'be'),
+  en: (boundaryId: string) => loadParkDescription(boundaryId, 'en'),
+}
+
+export { loadShelters as getShelters } from '../infrastructure/data/parkInfo'
+export { loadRegularTrainStations as getTrainStations } from '../infrastructure/data/railway'
+export { searchTrains } from '../infrastructure/api/transitous'

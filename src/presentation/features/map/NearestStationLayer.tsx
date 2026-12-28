@@ -6,6 +6,7 @@ import type { ProtectedAreaLayers } from '../../../infrastructure/data/protected
 import { getNearestStation } from '../../../app/dependencies'
 import { polygonsContain, polygonsOf } from '../../../shared/utils/geo'
 import { formatNumber, LanguageContext, useLabels } from '../../i18n'
+import { openRailSearch } from '../../railSearch'
 
 const parkUnderCentreMinZoom = 10
 
@@ -56,7 +57,12 @@ export function NearestStationLayer({ areas, selectedBoundaryId, focusVersion }:
     name.textContent = station.name
     const distance = document.createElement('span')
     distance.textContent = station.distanceKm < 0.05 ? text.insidePark : `${formatNumber(station.distanceKm, language)} km ${text.toPark}`
-    label.append(kicker, name, distance)
+    const travel = document.createElement('button')
+    travel.type = 'button'
+    travel.textContent = `${text.travel} →`
+    travel.addEventListener('click', () => openRailSearch(station.name))
+    label.append(kicker, name, distance, travel)
+    L.DomEvent.disableClickPropagation(label)
     const marker = L.marker([station.position[1], station.position[0]], {
       pane: 'nearest-station-pane',
       keyboard: false,
@@ -66,7 +72,7 @@ export function NearestStationLayer({ areas, selectedBoundaryId, focusVersion }:
         iconSize: [30, 30],
         html: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="3" width="12" height="14" rx="3"/><path d="M6 11h12M9.5 14h.01M14.5 14h.01M8.5 17 6.5 21M15.5 17l2 4"/></svg>',
       }),
-    }).bindTooltip(label, { permanent: true, direction: 'top', offset: [0, -16], className: 'nearest-station-tooltip' }).addTo(map)
+    }).bindTooltip(label, { permanent: true, interactive: true, direction: 'top', offset: [0, -16], className: 'nearest-station-tooltip' }).addTo(map)
     return () => { marker.remove() }
   }, [language, map, station, text])
 

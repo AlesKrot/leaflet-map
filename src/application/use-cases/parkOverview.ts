@@ -1,9 +1,14 @@
 import type { MultiPolygon, Polygon, Position } from 'geojson'
-import type { HikingTrail, NearestStation, ParkTrail, RailwayStation } from '../../domain/entities/ParkOverview'
+import type { HikingTrail, NearestStation, ParkShelter, ParkTrail, RailwayStation, Shelter } from '../../domain/entities/ParkOverview'
 import { boundsOf, distanceKm, distanceToBoundsKm, distanceToLineKm, polygonsAreaKm2, polygonsContain, polygonsOf } from '../../shared/utils/geo'
 
 type Boundary = Polygon | MultiPolygon
 const MIN_TRAIL_INSIDE_KM = 0.1
+const NEAR_PARK_KM = 1
+
+function distanceToParkKm(point: Position, polygons: Position[][][]): number {
+  return polygonsContain(polygons, point) ? 0 : Math.min(...polygons.map(([outer]) => distanceToLineKm(point, outer)))
+}
 
 export function calculateParkArea(boundary: Boundary): number {
   return polygonsAreaKm2(polygonsOf(boundary))
@@ -44,10 +49,19 @@ export function findNearestStation(boundary: Boundary, stations: RailwayStation[
   let nearest: NearestStation | null = null
   for (const { station, minimum } of candidates) {
     if (nearest && minimum >= nearest.distanceKm) break
-    const distance = polygonsContain(polygons, station.position)
-      ? 0
-      : Math.min(...polygons.map(([outer]) => distanceToLineKm(station.position, outer)))
+    const distance = distanceToParkKm(station.position, polygons)
     if (!nearest || distance < nearest.distanceKm) nearest = { ...station, distanceKm: distance }
   }
   return nearest
+}
+
+/** Shelters inside the park or within a kilometre of it, nearest to the park first. */
+export function findParkShelters(boundary: Boundary, shelters: Shelter[]): ParkShelter[] {
+  const polygons = polygonsOf(boundary)
+  const bounds = boundsOf(polygons.flatMap(([outer]) => outer))
+  return shelters
+    .filter(({ position }) => distanceToBoundsKm(position, bounds) <= NEAR_PARK_KM)
+    .map((shelter) => ({ ...shelter, distanceKm: distanceToParkKm(shelter.position, polygons) }))
+    .filter(({ distanceKm }) => distanceKm <= NEAR_PARK_KM)
+    .sort((a, b) => a.distanceKm - b.distanceKm || a.name.localeCompare(b.name, 'pl'))
 }

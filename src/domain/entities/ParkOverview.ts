@@ -29,3 +29,27 @@ export interface NearestStation extends RailwayStation {
   /** Straight line to the park boundary; 0 when the station is inside the park. */
   distanceKm: number
 }
+
+export interface ParkDescription {
+  /** Language of the text; differs from the interface when there is no translation. */
+  language: 'pl' | 'be' | 'en'
+  url: string
+  intro: string
+  sections: { title: string; text: string }[]
+}
+
+export interface Shelter {
+  id: string
+  name: string
+  kind: 'mountain' | 'unstaffed' | 'hostel'
+  operator?: string
+  elevation?: number
+  website?: string
+  phone?: string
+  position: Position
+}
+
+export interface ParkShelter extends Shelter {
+  /** Straight line to the park boundary; 0 when inside. */
+  distanceKm: number
+}
