@@ -232,3 +232,7 @@ Still to integrate:
 * A supported 3D terrain implementation and GitHub Pages deployment workflow.
 
 OpenStreetMap's public tile service is best-effort and has a usage policy; do not bulk-download tiles. OpenTopoMap requires its own attribution and CC-BY-SA notice. Review each provider's terms before production traffic.
+
+Licence
+
+The code is under the MIT licence (see LICENSE). The data has its own terms: OpenStreetMap data is under ODbL, Wikipedia texts and their translations are under CC BY-SA 4.0, and protected area boundaries come from GDOŚ.
