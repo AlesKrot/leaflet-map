@@ -95,7 +95,11 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-color: #527060 transparent;
+  scrollbar-width: thin;
   padding: 23px 24px 17px;
   animation: panel-in 220ms ease-out;
 }
@@ -113,6 +117,16 @@
   letter-spacing: 1.35px;
   line-height: 1.45;
 }
+
+.atlas-home-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.atlas-home-link:hover { color: #e0f39d; }
+.atlas-home-link:focus-visible { outline: 2px solid #c5e06b; outline-offset: 3px; border-radius: 4px; }
 
 .panel-intro h1,
 .detail-title-block h1 {
