@@ -17,7 +17,8 @@ import '@raruto/leaflet-elevation/dist/leaflet-elevation.css'
 const polandOverview: [number, number] = [52.1, 19.4]
 const polandBounds = L.latLngBounds([49, 14.1], [54.9, 24.2])
 const railwayStationsMinZoom = 11
-const hikingRoutesMinZoom = 6
+// Zoom 8 is the lowest level a selected park is fitted to on a phone, so its trails always show.
+const detailMinZoom = 8
 
 function InitialPolandView() {
   const map = useMap()
@@ -155,13 +156,14 @@ function SelectedParkFocus({
   return null
 }
 
-function parkStyle(category: 'national' | 'landscape', selected: boolean, hovered: boolean) {
+function parkStyle(category: 'national' | 'landscape', selected: boolean, hovered: boolean, overview: boolean) {
+  const baseFillOpacity = category === 'national' ? (overview ? 0.75 : 0.32) : (overview ? 0.5 : 0.18)
   return {
     color: selected ? '#183329' : hovered ? '#c5e06b' : category === 'national' ? '#315d4b' : '#866848',
     weight: selected ? 2.6 : hovered ? 3.1 : category === 'national' ? 2 : 1.7,
     opacity: 1,
     fillColor: selected ? (category === 'national' ? '#73a77d' : '#d1b987') : hovered ? '#b5cf62' : category === 'national' ? '#73a77d' : '#d1b987',
-    fillOpacity: selected ? 0.17 : hovered ? 0.34 : category === 'national' ? 0.32 : 0.18,
+    fillOpacity: selected ? 0.17 : hovered ? Math.max(0.34, baseFillOpacity) : baseFillOpacity,
   }
 }
 
@@ -213,7 +215,7 @@ function ParkLayersControl({
       style: (feature) => {
         const state = selectionRef.current
         const id = feature?.properties?.kodinspire as string | undefined
-        return parkStyle(category, id === state.selectedBoundaryId && state.selectedCategory === category, id === state.hoveredBoundaryId && state.hoveredCategory === category)
+        return parkStyle(category, id === state.selectedBoundaryId && state.selectedCategory === category, id === state.hoveredBoundaryId && state.hoveredCategory === category, map.getZoom() < detailMinZoom)
       },
       onEachFeature: (feature, layer) => {
         const properties = feature.properties as ProtectedAreaProperties | null
@@ -237,13 +239,16 @@ function ParkLayersControl({
 
     const railwayTracks = L.geoJSON(undefined, {
       pane: 'railway-line-pane',
-      style: { color: '#347d8d', weight: 2.5, opacity: 0.98, lineCap: 'round', lineJoin: 'round', className: 'railway-track-line' },
+      style: () => {
+        const overview = map.getZoom() < detailMinZoom
+        return { color: '#347d8d', weight: overview ? 1 : 2.5, opacity: overview ? 0.55 : 0.98, lineCap: 'round', lineJoin: 'round', className: 'railway-track-line' }
+      },
       attribution: 'Dane kolejowe: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)',
     })
     const railwayTrackCasing = L.geoJSON(undefined, {
       pane: 'railway-casing-pane',
       interactive: false,
-      style: { color: '#fffdf4', weight: 5.2, opacity: 0.94, lineCap: 'round', lineJoin: 'round' },
+      style: () => ({ color: '#fffdf4', weight: 5.2, opacity: 0.94, stroke: map.getZoom() >= detailMinZoom, lineCap: 'round', lineJoin: 'round' }),
     })
     const railwayTrackLayer = L.layerGroup([railwayTrackCasing, railwayTracks])
     const railwayStations = L.geoJSON(undefined, {
@@ -291,6 +296,16 @@ function ParkLayersControl({
         })
       },
     })
+    let overviewStyle = map.getZoom() < detailMinZoom
+    const syncStylesWithZoom = () => {
+      const overview = map.getZoom() < detailMinZoom
+      if (overview === overviewStyle) return
+      overviewStyle = overview
+      for (const layer of [nationalLayer, landscapeLayer, railwayTracks, railwayTrackCasing]) {
+        if (layer.options.style) layer.setStyle(layer.options.style)
+      }
+    }
+    map.on('zoomend', syncStylesWithZoom)
     let tracksLoading = false
     let stationsLoading = false
     let stationData: Awaited<ReturnType<typeof loadRailwayStations>> | null = null
@@ -420,7 +435,8 @@ function ParkLayersControl({
       attribution: 'Szlaki piesze: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)',
     })
     const syncHikingRoutes = () => {
-      if (!map.hasLayer(routeLayer) || map.getZoom() < hikingRoutesMinZoom) {
+      if (!map.hasLayer(routeLayer) || map.getZoom() < detailMinZoom) {
+        closeSelectedRoute()
         routeLayer.clearLayers()
         return
       }
@@ -433,7 +449,7 @@ function ParkLayersControl({
       void loadHikingRoutes()
         .then((data) => {
           routeData = data
-          if (map.hasLayer(routeLayer) && map.getZoom() >= hikingRoutesMinZoom) routeLayer.addData(data)
+          if (map.hasLayer(routeLayer) && map.getZoom() >= detailMinZoom) routeLayer.addData(data)
         })
         .catch((error: unknown) => console.error('Nie udało się wczytać szlaków pieszych.', error))
         .finally(() => { routesLoading = false })
@@ -510,6 +526,7 @@ function ParkLayersControl({
       railwayTrackCasing.remove()
       railwayStations.remove()
       routeLayer.remove()
+      map.off('zoomend', syncStylesWithZoom)
       map.off('zoomend', syncStationsWithZoom)
       map.off('zoomend', syncHikingRoutes)
       map.off('parkselection', closeSelectedStation)
@@ -533,7 +550,7 @@ function ParkLayersControl({
         const id = feature?.properties?.kodinspire as string | undefined
         const selected = id === selectedBoundaryId && selectedCategory === category
         const hovered = id === hoveredBoundaryId && hoveredCategory === category
-        return parkStyle(category, selected, hovered)
+        return parkStyle(category, selected, hovered, map.getZoom() < detailMinZoom)
       })
       if (hoveredCategory === category && hoveredBoundaryId) {
         layer.eachLayer((featureLayer) => {
@@ -544,7 +561,7 @@ function ParkLayersControl({
         })
       }
     }
-  }, [hoveredBoundaryId, hoveredCategory, selectedBoundaryId, selectedCategory])
+  }, [hoveredBoundaryId, hoveredCategory, map, selectedBoundaryId, selectedCategory])
 
   return null
 }
