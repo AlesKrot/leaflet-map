@@ -69,17 +69,18 @@ function mainPartOf(positions: Float32Array, { minimum, maximum }: TerrainGrid):
 }
 
 /** Draws the terrain model with lines and names on it. Renders only when something changes. */
-export function createTerrainScene(container: HTMLElement, grid: TerrainGrid, places: TerrainPlace[], groundLines: TerrainLine[], panels: () => DOMRect[]): TerrainScene {
+export function createTerrainScene(container: HTMLElement, grid: TerrainGrid, places: TerrainPlace[], groundLines: TerrainLine[], panels: () => DOMRect[], strongShading: boolean): TerrainScene {
   const renderer = new WebGLRenderer({ antialias: true, alpha: true })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   container.append(renderer.domElement)
   const labels = createTerrainLabels(container, grid, places, panels)
 
   const scene = new Scene()
-  scene.add(new AmbientLight('#ffffff', 1.3))
-  const sun = new DirectionalLight('#fff6e0', 2.4)
+  // A lower sun and less ambient light give gentle slopes visible shadows; flat ground is equally bright in both.
+  scene.add(new AmbientLight('#ffffff', strongShading ? 0.6 : 1.3))
+  const sun = new DirectionalLight('#fff6e0', strongShading ? 5.5 : 2.4)
   // From the north-west, as on printed relief maps.
-  sun.position.set(-1, 1.1, -1)
+  sun.position.set(-1, strongShading ? 0.6 : 1.1, -1)
   scene.add(sun)
 
   const isPhone = window.matchMedia('(pointer: coarse)').matches
@@ -105,7 +106,9 @@ export function createTerrainScene(container: HTMLElement, grid: TerrainGrid, pl
   texture.generateMipmaps = false
   texture.minFilter = LinearFilter
   texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-  const photoAmount = { value: 1 }
+  // Dark forest hides gentle relief, so in flat parks some of the height colours show through the photo.
+  const fullPhoto = strongShading ? 0.6 : 1
+  const photoAmount = { value: fullPhoto }
   // Pushed back a little, so that lines on the ground stay visible.
   const material = new MeshLambertMaterial({ vertexColors: true, map: texture, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 })
   // Where the photo is black (abroad) or not loaded yet, the height colours stay.
@@ -242,7 +245,7 @@ export function createTerrainScene(container: HTMLElement, grid: TerrainGrid, pl
       render()
     },
     setPhoto: (visible) => {
-      photoAmount.value = visible ? 1 : 0
+      photoAmount.value = visible ? fullPhoto : 0
       render()
     },
     setKinds: (kinds) => {

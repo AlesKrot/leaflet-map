@@ -18,6 +18,27 @@ const centreOf = ({ west, north, cell, columns, rows }: TerrainGrid) => ({
 /** Height of the flat bottom of the model. */
 export const baseHeight = ({ minimum, maximum }: TerrainGrid) => minimum - Math.max(25, (maximum - minimum) * 0.12)
 
+/** Typical difference between the highest and the lowest point within a square kilometre. */
+export function localRelief({ cell, columns, rows, heights }: TerrainGrid): number {
+  const size = Math.max(1, Math.round(1000 / cell))
+  const differences: number[] = []
+  for (let top = 0; top + size <= rows; top += size) {
+    for (let left = 0; left + size <= columns; left += size) {
+      let [lowest, highest] = [Infinity, -Infinity]
+      for (let row = top; row < top + size; row += 1) {
+        for (let column = left; column < left + size; column += 1) {
+          const height = heights[row * columns + column]
+          if (height < lowest) lowest = height
+          if (height > highest) highest = height
+        }
+      }
+      if (highest >= lowest) differences.push(highest - lowest)
+    }
+  }
+  differences.sort((a, b) => a - b)
+  return differences[Math.floor(differences.length / 2)] ?? 0
+}
+
 /** Triangulates the grid and leaves out cells without data. `step` 2 uses every second cell. */
 export function buildTerrainMesh(grid: TerrainGrid, step = 1): TerrainMesh {
   const { cell, columns, rows, heights } = grid

@@ -3,13 +3,16 @@ import type { NationalPark } from '../../../domain/entities/NationalPark'
 import type { ParkTrail } from '../../../domain/entities/ParkOverview'
 import type { TerrainGrid, TerrainNames, TerrainPlace } from '../../../domain/entities/Terrain'
 import { getParkBoundaryLines, getParkShelters, getParkTrails, getTerrain, getTerrainNames } from '../../../app/dependencies'
+import { localRelief } from '../../../application/use-cases/terrainMesh'
 import { TrailProfile } from '../../components/TrailProfile'
 import { formatNumber, LanguageContext, useLabels } from '../../i18n'
 import { onProfilePoint } from '../../profilePoint'
 import { createTerrainScene } from './terrainScene'
 import type { TerrainLine, TerrainScene } from './terrainScene'
 
-const exaggerations = [1, 2, 4]
+const exaggerations = [1, 2, 4, 10]
+/** Metres within a square kilometre; parks below this also get stronger shading. */
+const flatRelief = 25
 const shelterRank = 3.5
 
 const labelGroups = {
@@ -23,9 +26,11 @@ type LabelGroup = keyof typeof labelGroups
 const groupNames = Object.keys(labelGroups) as LabelGroup[]
 
 /** Flat parks need more exaggeration for the relief to be visible at all. */
-function defaultExaggeration({ minimum, maximum, cell, columns, rows }: TerrainGrid): number {
+function defaultExaggeration({ minimum, maximum, cell, columns, rows }: TerrainGrid, relief: number): number {
+  if (relief < flatRelief) return 10
+  if (relief < 60) return 4
   const steepness = (maximum - minimum) / (Math.max(columns, rows) * cell)
-  return steepness > 0.03 ? 1 : steepness > 0.012 ? 2 : 4
+  return steepness > 0.03 && relief >= 130 ? 1 : steepness > 0.012 ? 2 : 4
 }
 
 export default function TerrainDialog({ park, selectedTrail, onSelectTrail, onClose }: {
@@ -64,13 +69,14 @@ export default function TerrainDialog({ park, selectedTrail, onSelectTrail, onCl
       .then(([grid, boundary, parkTrails, { places, rivers }, huts]) => {
         if (!active || !containerRef.current) return
         const hutPlaces = huts.map(({ name, position, elevation }): TerrainPlace => ({ kind: 'shelter', name, position, elevation, rank: shelterRank }))
+        const relief = localRelief(grid)
         const lines: TerrainLine[] = [
           { lines: rivers, colour: '#9be4ff', width: 1.4, order: 1, opacity: 0.65 },
           { lines: boundary, colour: '#fffdf4', width: 2, order: 1 },
         ]
         const panels = () => [...document.querySelectorAll('.terrain-header, .terrain-settings, .terrain-bottom .trail-profile, .terrain-dialog .dialog-close')].map((panel) => panel.getBoundingClientRect())
-        created = createTerrainScene(containerRef.current, grid, [...places, ...hutPlaces], lines, panels)
-        setExaggeration(defaultExaggeration(grid))
+        created = createTerrainScene(containerRef.current, grid, [...places, ...hutPlaces], lines, panels, relief < flatRelief)
+        setExaggeration(defaultExaggeration(grid, relief))
         setTrails(parkTrails)
         setTerrain(grid)
         setScene(created)

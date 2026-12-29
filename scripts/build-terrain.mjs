@@ -8,7 +8,12 @@ import { toPl1992 } from '../src/shared/utils/pl1992.ts'
 
 const service = 'https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/DigitalTerrainModelFormatTIFF'
 const targetCells = 300_000
+// Kampinos: its dunes are narrow and disappear in a coarser grid.
+const denserParks = { 'PL.ZIPOP.1393.PN.9': 800_000 }
 const marginMetres = 1000
+// Tiny plots far from the park (Kampinos has one 90 km away) would stretch the model, so they are left out.
+const detachedMetres = 3000
+const detachedShare = 0.01
 // For a large window the service silently returns only a part of the data, so windows stay small.
 const maxWindowMetres = 4000
 const maxWindowCells = 200
@@ -148,12 +153,37 @@ function encode(heights, { columns, rows }) {
   return zlib.gzipSync(Buffer.concat([low, high]), { level: 9 })
 }
 
+const ringArea = (ring) => Math.abs(ring.reduce((sum, [x, y], index) => {
+  const [nextX, nextY] = ring[(index + 1) % ring.length]
+  return sum + x * nextY - nextX * y
+}, 0)) / 2
+
+/** Leaves out groups of polygons that are both far from the rest and tiny. */
+function withoutDetachedPlots(polygons) {
+  const isNear = ([first], [second]) => first.some(([x1, y1]) => second.some(([x2, y2]) => Math.hypot(x1 - x2, y1 - y2) <= detachedMetres))
+  const areaOf = (group) => group.reduce((sum, [ring]) => sum + ringArea(ring), 0)
+  const total = areaOf(polygons)
+  let left = polygons
+  const groups = []
+  while (left.length) {
+    const group = [left[0]]
+    left = left.slice(1)
+    for (const member of group) {
+      const near = new Set(left.filter((polygon) => isNear(member, polygon)))
+      group.push(...near)
+      left = left.filter((polygon) => !near.has(polygon))
+    }
+    groups.push(group)
+  }
+  return groups.filter((group) => areaOf(group) >= total * detachedShare).flat()
+}
+
 async function buildPark({ geometry, properties }) {
-  const polygons = (geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates)
-    .map((polygon) => polygon.map((ring) => ring.map(([longitude, latitude]) => toPl1992(longitude, latitude))))
+  const polygons = withoutDetachedPlots((geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates)
+    .map((polygon) => polygon.map((ring) => ring.map(([longitude, latitude]) => toPl1992(longitude, latitude)))))
   const coarse = createGrid(polygons, 100)
   const area = grow(rasterize(polygons, coarse), coarse).reduce((sum, value) => sum + value, 0) * 100 * 100
-  const cell = Math.max(10, Math.ceil(Math.sqrt(area / targetCells) / 5) * 5)
+  const cell = Math.max(10, Math.ceil(Math.sqrt(area / (denserParks[properties.kodinspire] ?? targetCells)) / 5) * 5)
   const grid = createGrid(polygons, cell)
   const inside = rasterize(polygons, grid)
   const mask = grow(inside, grid)
