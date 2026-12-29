@@ -330,7 +330,7 @@ function App() {
       </section>
       {terrainOpen && selectedPark && (
         <Suspense fallback={<div className="terrain-dialog"><p className="terrain-status" role="status"><span className="spinner" aria-hidden="true" /> {labels[language].loadingTerrain}</p></div>}>
-          <TerrainDialog park={selectedPark} selectedTrail={selectedTrail} onClose={closeTerrain} />
+          <TerrainDialog park={selectedPark} selectedTrail={selectedTrail} onSelectTrail={setSelectedTrail} onClose={closeTerrain} />
         </Suspense>
       )}
       {railSearch && <RailSearchDialog destination={railSearch.to} onClose={() => setRailSearch(null)} />}

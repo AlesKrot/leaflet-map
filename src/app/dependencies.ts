@@ -6,7 +6,7 @@ import { loadHikingRoutes, toHikingTrails } from '../infrastructure/data/hikingR
 import { loadParkDescription, loadShelters } from '../infrastructure/data/parkInfo'
 import { loadProtectedAreas } from '../infrastructure/data/protectedAreas'
 import { loadRegularTrainStations } from '../infrastructure/data/railway'
-import { loadTerrain } from '../infrastructure/data/terrain'
+import { loadTerrain, loadTerrainNames } from '../infrastructure/data/terrain'
 import { StaticNationalParkRepository } from '../infrastructure/repositories/StaticNationalParkRepository'
 import { polygonsOf } from '../shared/utils/geo'
 
@@ -54,6 +54,7 @@ export const getParkShelters = cachedByPark<ParkShelter[]>(async (boundaryId) =>
 })
 
 export const getTerrain = cachedByPark(loadTerrain)
+export const getTerrainNames = cachedByPark(loadTerrainNames)
 
 export const getParkDescription = {
   pl: (boundaryId: string) => loadParkDescription(boundaryId, 'pl'),

@@ -1,4 +1,4 @@
-import type { TerrainGrid } from '../../domain/entities/Terrain'
+import type { TerrainGrid, TerrainNames } from '../../domain/entities/Terrain'
 import { loadAssetBytes, loadGeoJsonAsset } from './loadGeoJsonAsset'
 
 type TerrainIndex = Record<string, Omit<TerrainGrid, 'heights'>>
@@ -40,4 +40,9 @@ export async function loadTerrain(boundaryId: string): Promise<TerrainGrid> {
     }
   }
   return { ...grid, heights }
+}
+
+/** Names from OpenStreetMap, collected by `scripts/build-places.mjs`. */
+export function loadTerrainNames(boundaryId: string): Promise<TerrainNames> {
+  return loadGeoJsonAsset<TerrainNames>(`terrain/${boundaryId}.places.json`)
 }

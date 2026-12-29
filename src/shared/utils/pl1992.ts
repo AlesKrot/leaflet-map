@@ -27,3 +27,15 @@ export function toPl1992(longitude: number, latitude: number): [easting: number,
     + (61 - 58 * t + t * t + 600 * c - 330 * ep2) * a ** 6 / 720)
   return [falseEasting + scale * easting, falseNorthing + scale * northing]
 }
+
+/** The inverse of `toPl1992`, found by correcting a first guess; exact to well under a metre. */
+export function fromPl1992(easting: number, northing: number): [longitude: number, latitude: number] {
+  let longitude = centralMeridian
+  let latitude = 52
+  for (let round = 0; round < 6; round += 1) {
+    const [currentEasting, currentNorthing] = toPl1992(longitude, latitude)
+    latitude += (northing - currentNorthing) / 111_200
+    longitude += (easting - currentEasting) / (111_320 * Math.cos(latitude * Math.PI / 180))
+  }
+  return [longitude, latitude]
+}

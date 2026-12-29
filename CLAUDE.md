@@ -7,6 +7,7 @@ Full product vision, roadmap and assignment text: `AGENTS.md` (local, gitignored
 - `npm run dev` / `npm run build` (`tsc -b` + Vite) / `npm run lint` (oxlint) / `npm run preview`
 - `npm run update:content` re-downloads park descriptions (Wikipedia) and huts (Overpass). Wikipedia rate-limits, so it takes several minutes; `-- --titles` only checks article titles.
 - `node scripts/build-terrain.mjs` builds elevation grids for national parks missing from `public/data/terrain/index.json` (about a minute per park, saved one by one); with codes (`PK.90 PN.14`) it rebuilds those parks, landscape parks included.
+- `node scripts/build-places.mjs` collects names for the 3D view (Overpass + Wikidata) for parks without a `*.places.json`; with codes it downloads those parks again. The Overpass server has fair use limits: the script asks slowly and stops when blocked. Never run two at once, retry quickly or switch servers to get around a block; run it again later to resume (answers are cached in the temp folder).
 - No tests. Validate changes with build + lint. Push to `main` deploys via `.github/workflows/deploy.yml`.
 - Vite `base` is `/leaflet-map/`; build asset URLs from `import.meta.env.BASE_URL`.
 
@@ -26,9 +27,9 @@ Stack: React 19, TypeScript, Vite 8, Leaflet 1.9, react-leaflet 5. Dependencies 
 | `src/presentation/i18n.ts` | `labels` (pl/be/en), `useLabels`, `formatNumber` |
 | `src/App.css` | All component styles, including Leaflet control overrides; breakpoints 1050 / 700 px |
 | `src/presentation/features/map/MapCanvas.tsx` | Everything on the map: `ParkLayersControl` (all layers, layer panel, basemaps), `SelectedParkFocus` (zoom + halo). Next to it: `NearestStationLayer.tsx`, `SelectedTrailLayer.tsx`, `shelters.ts`, `railwaySelection.ts` |
-| `src/presentation/features/terrain/` | 3D view of a park: `TerrainDialog.tsx` (lazy chunk with three.js), `terrainScene.ts` (mesh, lines, camera) |
+| `src/presentation/features/terrain/` | 3D view of a park: `TerrainDialog.tsx` (lazy chunk with three.js), `terrainScene.ts` (mesh, photo, lines, camera), `terrainLabels.ts` (HTML names, collisions, profile marker) |
 | `src/application/use-cases/` | `parkOverview.ts` (area, trails in park, nearest station), `terrainMesh.ts` (`buildTerrainMesh`, `heightAt`, `drapeLine`), `elevationProfile.ts`, `railwaySections.ts` (splits the network between junctions) |
-| `src/infrastructure/data/` | Loaders: `protectedAreas.ts`, `hikingRoutes.ts`, `railway.ts`, `terrain.ts`, `loadGeoJsonAsset.ts`; metadata: `nationalParks.ts`, `landscapeParks.ts` |
+| `src/infrastructure/data/` | Loaders: `protectedAreas.ts`, `hikingRoutes.ts`, `railway.ts`, `terrain.ts`, `orthophoto.ts` (GUGiK WMTS tiles joined into one texture), `loadGeoJsonAsset.ts`; metadata: `nationalParks.ts`, `landscapeParks.ts` |
 | `src/app/dependencies.ts` | Use-case wiring; `getParkArea/Trails/NearestStation(boundaryId)`, cached per park |
 | `src/domain/entities/NationalPark.ts` | `NationalPark` (also used for landscape parks via `category`); `ParkOverview.ts` has trails and stations |
 
@@ -41,6 +42,8 @@ Stack: React 19, TypeScript, Vite 8, Leaflet 1.9, react-leaflet 5. Dependencies 
 - Nearest station: straight line to the park boundary; metro and heritage lines are excluded by name and tags in `loadRegularTrainStations`.
 - Trails: `hiking-routes.topojson.gz`, decoded to GeoJSON in `hikingRoutes.ts`. Properties are only `osm_id, name, ref, from, to, colour, distance`. Made from the OSM export: fragments joined into lines, mapshaper `-simplify dp interval=2`, TopoJSON with 5 decimals; the previous file with all OSM tags is in git history (`595ae68`).
 - Terrain: `terrain/<boundaryId>.bin.gz` is an int16 grid in EPSG:2180 (delta-coded, 0.2 m steps, low bytes then high bytes, -32768 = no data), with a 1 km margin around the park; `index.json` has origin, cell size (at least 10 m, chosen for about 300,000 cells) and min/max of the whole grid. The "3D" button shows only for parks in the index. Mesh coordinates: x east, y up, z south, metres from the grid centre; convert WGS84 with `toPl1992`.
+- 3D view: the photo is loaded from GUGiK WMTS in the browser (CORS is open; at most 150 tiles, 60 on phones); black or missing pixels keep the height colours. The scene is created once per park; `setTrails`, `setKinds`, `setPhoto` and `setMarker` change it. It renders only on change, so call `render` after a new kind of change.
+- Names: `terrain/<boundaryId>.places.json` (`rank` = Wikipedia language count from Wikidata, isolation of peaks, lake size, nearness to a trail). Labels are placed by rank; those within 150 m of the selected trail go first; labels that collide, lie under a panel or behind a mountain are hidden.
 - Terrain source: GUGiK WCS `NMT/GRID1` (free). It often hangs and returns empty data for large windows, so the script asks for small windows and retries. There is no data beyond the border.
 - Descriptions: `public/data/park-info/{pl,be,en}.json`, Polish text when a language has none. Text is CC BY-SA 4.0, so keep the Wikipedia link and licence next to it.
 - Descriptions missing in `be` or `en` are our shortened translations of the Polish article, stored in `scripts/translations/` and merged by `update:content`; `translated: true` shows a note, which CC BY-SA requires.

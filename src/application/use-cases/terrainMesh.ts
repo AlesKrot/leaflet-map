@@ -1,17 +1,22 @@
 import type { Position } from 'geojson'
 import type { TerrainGrid } from '../../domain/entities/Terrain'
-import { toPl1992 } from '../../shared/utils/pl1992'
+import { fromPl1992, toPl1992 } from '../../shared/utils/pl1992'
 
 export interface TerrainMesh {
   /** x east, y up, z south, in metres from the centre of the grid; y is metres above sea level. */
   positions: Float32Array
   indices: Uint32Array
+  /** Sides that go down from the edges of the model to its base, as separate triangles. */
+  walls: Float32Array
 }
 
 const centreOf = ({ west, north, cell, columns, rows }: TerrainGrid) => ({
   easting: west + columns * cell / 2,
   northing: north - rows * cell / 2,
 })
+
+/** Height of the flat bottom of the model. */
+export const baseHeight = ({ minimum, maximum }: TerrainGrid) => minimum - Math.max(25, (maximum - minimum) * 0.12)
 
 /** Triangulates the grid and leaves out cells without data. `step` 2 uses every second cell. */
 export function buildTerrainMesh(grid: TerrainGrid, step = 1): TerrainMesh {
@@ -29,18 +34,36 @@ export function buildTerrainMesh(grid: TerrainGrid, step = 1): TerrainMesh {
     }
   }
   const indices: number[] = []
-  const addTriangle = (a: number, b: number, c: number) => { if (a >= 0 && b >= 0 && c >= 0) indices.push(a, b, c) }
+  // Per vertex: how many triangles use the edge to its east, south and (from the east vertex) south-west neighbour.
+  const edgeUse = new Uint8Array(width * depth * 3)
+  const addTriangle = (a: number, b: number, c: number, edges: [number, number, number]) => {
+    if (a < 0 || b < 0 || c < 0) return
+    indices.push(a, b, c)
+    for (const edge of edges) edgeUse[edge] += 1
+  }
   for (let row = 0; row + 1 < depth; row += 1) {
     for (let column = 0; column + 1 < width; column += 1) {
-      const northWest = vertexAt[row * width + column]
+      const at = row * width + column
+      const northWest = vertexAt[at]
       const northEast = vertexAt[row * width + column + 1]
       const southWest = vertexAt[(row + 1) * width + column]
       const southEast = vertexAt[(row + 1) * width + column + 1]
-      addTriangle(northWest, southWest, northEast)
-      addTriangle(northEast, southWest, southEast)
+      addTriangle(northWest, southWest, northEast, [at * 3, at * 3 + 1, at * 3 + 2])
+      addTriangle(northEast, southWest, southEast, [at * 3 + 2, (at + width) * 3, (at + 1) * 3 + 1])
     }
   }
-  return { positions: new Float32Array(positions), indices: new Uint32Array(indices) }
+
+  // An edge with a triangle on one side only is the edge of the model.
+  const base = baseHeight(grid)
+  const walls: number[] = []
+  edgeUse.forEach((uses, edge) => {
+    if (uses !== 1) return
+    const at = Math.floor(edge / 3)
+    const [from, to] = [[at, at + 1], [at, at + width], [at + 1, at + width]][edge % 3].map((cellAt) => vertexAt[cellAt] * 3)
+    const [x1, y1, z1, x2, y2, z2] = [...positions.slice(from, from + 3), ...positions.slice(to, to + 3)]
+    walls.push(x1, y1, z1, x1, base, z1, x2, y2, z2, x2, y2, z2, x1, base, z1, x2, base, z2)
+  })
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices), walls: new Float32Array(walls) }
 }
 
 /** Height between the four nearest cell centres, or undefined where the grid has no data. */
@@ -85,4 +108,56 @@ export function drapeLine(grid: TerrainGrid, line: Position[], lift = 0): number
   })
   finish()
   return parts
+}
+
+/** WGS84 point on the ground in mesh coordinates, or undefined outside the data. */
+export function toMeshPoint(grid: TerrainGrid, [longitude, latitude]: Position): [x: number, y: number, z: number] | undefined {
+  const [easting, northing] = toPl1992(longitude, latitude)
+  const height = heightAt(grid, easting, northing)
+  const centre = centreOf(grid)
+  return height === undefined ? undefined : [easting - centre.easting, height, centre.northing - northing]
+}
+
+/** True when the ground hides a mesh point from the eye; both in mesh coordinates. */
+export function isHidden(grid: TerrainGrid, point: [number, number, number], eye: [number, number, number]): boolean {
+  const centre = centreOf(grid)
+  const [dx, dy, dz] = [eye[0] - point[0], eye[1] - point[1], eye[2] - point[2]]
+  const length = Math.hypot(dx, dz)
+  for (let distance = grid.cell * 3; distance < length; distance += Math.max(grid.cell, distance * 0.06)) {
+    const part = distance / length
+    const sight = point[1] + dy * part
+    if (sight > grid.maximum) return false
+    const ground = heightAt(grid, centre.easting + point[0] + dx * part, centre.northing - point[2] - dz * part)
+    if (ground !== undefined && ground > sight + 8) return true
+  }
+  return false
+}
+
+/** Web Mercator coordinates (0–1, y to the south) of mesh vertices as x, y pairs. Exact at every 16th cell, linear between. */
+export function toWebMercator(grid: TerrainGrid, positions: Float32Array): Float64Array {
+  const spacing = grid.cell * 16
+  const columns = Math.ceil(grid.columns / 16) + 2
+  const rows = Math.ceil(grid.rows / 16) + 2
+  const nodes = new Float64Array(columns * rows * 2)
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      const [longitude, latitude] = fromPl1992(grid.west + column * spacing, grid.north - row * spacing)
+      nodes[(row * columns + column) * 2] = (longitude + 180) / 360
+      nodes[(row * columns + column) * 2 + 1] = (1 - Math.asinh(Math.tan(latitude * Math.PI / 180)) / Math.PI) / 2
+    }
+  }
+  const result = new Float64Array(positions.length / 3 * 2)
+  for (let vertex = 0; vertex < positions.length / 3; vertex += 1) {
+    const x = (positions[vertex * 3] + grid.columns * grid.cell / 2) / spacing
+    const y = (positions[vertex * 3 + 2] + grid.rows * grid.cell / 2) / spacing
+    const column = Math.floor(x)
+    const row = Math.floor(y)
+    for (const axis of [0, 1]) {
+      const at = (row * columns + column) * 2 + axis
+      const north = nodes[at] * (1 - (x - column)) + nodes[at + 2] * (x - column)
+      const south = nodes[at + columns * 2] * (1 - (x - column)) + nodes[at + columns * 2 + 2] * (x - column)
+      result[vertex * 2 + axis] = north * (1 - (y - row)) + south * (y - row)
+    }
+  }
+  return result
 }
