@@ -18,7 +18,7 @@ export type HikingRouteCollection = FeatureCollection<MultiLineString, HikingRou
 interface RouteTopology {
   transform: { scale: [number, number]; translate: [number, number] }
   arcs: [number, number][][]
-  objects: { routes: { geometries: { arcs: number[][]; properties: HikingRouteProperties }[] } }
+  objects: { routes: { geometries: ({ properties: HikingRouteProperties } & ({ type: 'LineString'; arcs: number[] } | { type: 'MultiLineString'; arcs: number[][] } | { type: null }))[] } }
 }
 
 const validRouteColours: Record<string, string> = {
@@ -67,11 +67,12 @@ function toRouteCollection({ transform, arcs, objects }: RouteTopology): HikingR
   })
   return {
     type: 'FeatureCollection',
-    features: objects.routes.geometries.map(({ arcs: lines, properties }) => ({
+    // A trail without a type was too short to keep its shape when the file was simplified.
+    features: objects.routes.geometries.flatMap((route) => route.type === null ? [] : [{
       type: 'Feature',
-      properties,
-      geometry: { type: 'MultiLineString', coordinates: lines.map(toLine) },
-    })),
+      properties: route.properties,
+      geometry: { type: 'MultiLineString', coordinates: route.type === 'LineString' ? [toLine(route.arcs)] : route.arcs.map(toLine) },
+    }]),
   }
 }
 
