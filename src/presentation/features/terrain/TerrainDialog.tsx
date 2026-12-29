@@ -92,11 +92,11 @@ export default function TerrainDialog({ park, selectedTrail, onSelectTrail, onCl
   useEffect(() => {
     if (!scene) return
     const others = trails.filter(({ id }) => id !== selectedTrail?.id)
-      .map((trail): TerrainLine => ({ lines: trail.lines, colour: trail.colour, width: 2.6, order: 2 }))
+      .map((trail): TerrainLine => ({ lines: trail.lines, colour: trail.colour, order: 2, ...(selectedTrail ? { width: 1.6, opacity: 0.35 } : { width: 2.6 }) }))
     scene.setTrails(selectedTrail ? [
       ...others,
-      { lines: selectedTrail.lines, colour: '#ffffff', width: 9, order: 3 },
-      { lines: selectedTrail.lines, colour: selectedTrail.colour, width: 5, order: 4 },
+      { lines: selectedTrail.lines, colour: '#ffffff', width: 11, order: 3 },
+      { lines: selectedTrail.lines, colour: selectedTrail.colour, width: 6, order: 4 },
     ] : others, selectedTrail?.lines)
   }, [scene, trails, selectedTrail])
   useEffect(() => scene ? onProfilePoint(scene.setMarker) : undefined, [scene])

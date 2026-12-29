@@ -1,5 +1,5 @@
 // Builds one elevation grid per park from the GUGiK 1 m terrain model (WCS, free and without restrictions).
-//   node scripts/build-terrain.mjs                 national parks that have no grid yet
+//   node scripts/build-terrain.mjs                 parks that have no grid yet, national ones first
 //   node scripts/build-terrain.mjs PK.90 PN.14     chosen parks, rebuilt even when they exist
 // Output: public/data/terrain/index.json (grid position and size) and <boundaryId>.bin.gz (see encode()).
 import fs from 'node:fs'
@@ -199,11 +199,15 @@ fs.mkdirSync(output, { recursive: true })
 const indexFile = new URL('index.json', output)
 const index = fs.existsSync(indexFile) ? JSON.parse(fs.readFileSync(indexFile)) : {}
 const chosen = process.argv.slice(2)
-const national = readGeoJson('national-parks')
-const parks = chosen.length
-  ? [...national, ...readGeoJson('landscape-parks')].filter(({ properties }) => chosen.some((id) => properties.kodinspire.endsWith(`.${id}`)))
-  : national.filter(({ properties }) => !index[properties.kodinspire])
+const allParks = [...readGeoJson('national-parks'), ...readGeoJson('landscape-parks')]
+const parks = allParks.filter(({ properties: { kodinspire } }) => chosen.length ? chosen.some((id) => kodinspire.endsWith(`.${id}`)) : !index[kodinspire])
 for (const park of parks) {
-  index[park.properties.kodinspire] = await buildPark(park)
-  fs.writeFileSync(indexFile, JSON.stringify(index))
+  try {
+    index[park.properties.kodinspire] = await buildPark(park)
+    fs.writeFileSync(indexFile, JSON.stringify(index))
+  } catch (error) {
+    // The next run tries this park again.
+    console.error(`${park.properties.nazwa}: ${error.message}`)
+    process.exitCode = 1
+  }
 }
