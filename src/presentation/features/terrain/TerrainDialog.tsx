@@ -43,6 +43,7 @@ export default function TerrainDialog({ park, selectedTrail, onSelectTrail, onCl
   const language = useContext(LanguageContext)
   const containerRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const trailRef = useRef<HTMLSelectElement>(null)
   const [scene, setScene] = useState<TerrainScene | null>(null)
   const [terrain, setTerrain] = useState<TerrainGrid | null>(null)
   const [trails, setTrails] = useState<ParkTrail[]>([])
@@ -74,7 +75,7 @@ export default function TerrainDialog({ park, selectedTrail, onSelectTrail, onCl
           { lines: rivers, colour: '#9be4ff', width: 1.4, order: 1, opacity: 0.65 },
           { lines: boundary, colour: '#fffdf4', width: 2, order: 1 },
         ]
-        const panels = () => [...document.querySelectorAll('.terrain-header, .terrain-settings, .terrain-bottom .trail-profile, .terrain-dialog .dialog-close')].map((panel) => panel.getBoundingClientRect())
+        const panels = () => [...document.querySelectorAll('.terrain-header, .terrain-settings, .terrain-profile, .terrain-dialog .dialog-close')].map((panel) => panel.getBoundingClientRect())
         created = createTerrainScene(containerRef.current, grid, [...places, ...hutPlaces], lines, panels, relief < flatRelief)
         setExaggeration(defaultExaggeration(grid, relief))
         setTrails(parkTrails)
@@ -98,13 +99,14 @@ export default function TerrainDialog({ park, selectedTrail, onSelectTrail, onCl
   useEffect(() => {
     if (!scene) return
     const others = trails.filter(({ id }) => id !== selectedTrail?.id)
-      .map((trail): TerrainLine => ({ lines: trail.lines, colour: trail.colour, order: 2, ...(selectedTrail ? { width: 1.6, opacity: 0.35 } : { width: 2.6 }) }))
+      .map((trail): TerrainLine => ({ trailId: trail.id, lines: trail.lines, colour: trail.colour, order: 2, ...(selectedTrail ? { width: 1.6, opacity: 0.35 } : { width: 2.6 }) }))
     scene.setTrails(selectedTrail ? [
       ...others,
-      { lines: selectedTrail.lines, colour: '#ffffff', width: 11, order: 3 },
-      { lines: selectedTrail.lines, colour: selectedTrail.colour, width: 6, order: 4 },
+      { trailId: selectedTrail.id, lines: selectedTrail.lines, colour: '#ffffff', width: 11, order: 3 },
+      { trailId: selectedTrail.id, lines: selectedTrail.lines, colour: selectedTrail.colour, width: 6, order: 4 },
     ] : others, selectedTrail?.lines)
   }, [scene, trails, selectedTrail])
+  useEffect(() => scene?.setTrailClick((id) => onSelectTrail(trails.find((trail) => trail.id === id) ?? null)), [scene, trails, onSelectTrail])
   useEffect(() => scene ? onProfilePoint(scene.setMarker) : undefined, [scene])
 
   const toggleGroup = (group: LabelGroup) => setGroups((current) => {
@@ -126,7 +128,7 @@ export default function TerrainDialog({ park, selectedTrail, onSelectTrail, onCl
         {terrain && trails.length > 0 && (
           <label className="terrain-trail">
             <span>{text.chosenTrail}</span>
-            <select value={selectedTrail?.id ?? ''} onChange={(event) => onSelectTrail(trails.find(({ id }) => id === event.target.value) ?? null)}>
+            <select ref={trailRef} value={selectedTrail?.id ?? ''} onChange={(event) => onSelectTrail(trails.find(({ id }) => id === event.target.value) ?? null)}>
               <option value="">{text.noTrailChosen}</option>
               {trails.map((trail) => <option key={trail.id} value={trail.id}>{nameOf(trail)} · {formatNumber(trail.insideKm, language)} km</option>)}
             </select>
@@ -160,7 +162,12 @@ export default function TerrainDialog({ park, selectedTrail, onSelectTrail, onCl
             <p>{text.modelHeights}: {formatNumber(terrain.minimum, language, 0)}–{formatNumber(terrain.maximum, language, 0)} m</p>
             <p>{text.terrainSource} {terrain.cell} m · {text.terrainCredits}</p>
           </details>
-          {selectedTrail && <TrailProfile key={selectedTrail.id} trail={selectedTrail} boundaryId={park.boundaryId} />}
+          {selectedTrail && (
+            <div className="terrain-profile">
+              <TrailProfile key={selectedTrail.id} trail={selectedTrail} boundaryId={park.boundaryId} />
+              <button type="button" className="profile-close" aria-label={text.deselectTrail} title={text.deselectTrail} onClick={() => { trailRef.current?.focus(); onSelectTrail(null) }}>×</button>
+            </div>
+          )}
         </div>
       )}
     </section>

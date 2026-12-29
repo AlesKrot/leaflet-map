@@ -624,6 +624,7 @@
 .terrain-open:focus-visible { outline: 2px solid #f7f6ee; outline-offset: 2px; }
 .terrain-dialog { position: fixed; z-index: 2000; inset: 0; color: #20382d; background: linear-gradient(#a9cbe0, #e3edec 62%, #d3dcd3); }
 .terrain-canvas { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
+.terrain-canvas.is-over-trail { cursor: pointer; }
 .terrain-canvas:active { cursor: grabbing; }
 .terrain-canvas canvas { display: block; }
 .terrain-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
@@ -664,14 +665,18 @@
 .terrain-options button[aria-pressed='true'] { border-color: #1c372c; color: #f7f6ee; background: #1c372c; }
 .terrain-reset { margin-top: 10px; }
 .terrain-dialog :is(button, select, summary):focus-visible { outline: 2px solid #547a57; outline-offset: 2px; }
-.terrain-bottom .trail-profile { width: 360px; margin: 0; box-shadow: 0 6px 22px rgba(20, 42, 34, 0.25); }
+.terrain-profile { position: relative; width: 360px; }
+.terrain-profile .profile-facts { padding-right: 34px; }
+.profile-close { position: absolute; top: 4px; right: 4px; width: 36px; height: 36px; border: 0; border-radius: 50%; color: #dfe8d8; background: none; font-size: 22px; line-height: 1; cursor: pointer; }
+.profile-close:hover { background: #2b4a3b; }
+.terrain-bottom .trail-profile { margin: 0; box-shadow: 0 6px 22px rgba(20, 42, 34, 0.25); }
 .terrain-dialog .dialog-close { top: 16px; right: 16px; width: 44px; height: 44px; background: rgba(255, 253, 244, 0.95); box-shadow: 0 6px 22px rgba(20, 42, 34, 0.16); }
 .terrain-status { position: absolute; top: 50%; left: 50%; display: flex; align-items: center; gap: 10px; margin: 0; font-size: 15px; font-weight: 650; transform: translate(-50%, -50%); }
 @media (max-width: 760px) {
   .terrain-bottom { flex-direction: column; align-items: stretch; right: 10px; bottom: 10px; left: 10px; gap: 8px; }
-  .terrain-settings, .terrain-bottom .trail-profile { width: auto; }
+  .terrain-settings, .terrain-profile { width: auto; }
   .terrain-settings[open] { max-height: 46vh; overflow-y: auto; }
-  .terrain-settings[open] + .trail-profile { display: none; }
+  .terrain-settings[open] + .terrain-profile { display: none; }
   .terrain-options button, .terrain-reset { min-height: 40px; }
   .terrain-bottom .data-note { display: none; }
 }

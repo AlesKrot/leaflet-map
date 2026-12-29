@@ -1,18 +1,20 @@
 import {
   AmbientLight, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, Group, LinearFilter, LinearMipmapLinearFilter,
-  Mesh, MeshLambertMaterial, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer,
+  Mesh, MeshLambertMaterial, PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import type { Position } from 'geojson'
-import { buildTerrainMesh, drapeLine, toWebMercator } from '../../../application/use-cases/terrainMesh'
+import { buildTerrainMesh, drapeLine, isHidden, toWebMercator } from '../../../application/use-cases/terrainMesh'
 import type { TerrainGrid, TerrainPlace } from '../../../domain/entities/Terrain'
 import { drawOrthophoto, planOrthophoto } from '../../../infrastructure/data/orthophoto'
 import { createTerrainLabels } from './terrainLabels'
 
 export interface TerrainLine {
+  /** Trail that a click on the line selects. */
+  trailId?: string
   lines: Position[][]
   colour: string
   /** Width in pixels. */
@@ -30,6 +32,7 @@ export interface TerrainScene {
   /** Replaces the trails; with `selected` the camera moves to that trail. */
   setTrails: (lines: TerrainLine[], selected?: Position[][]) => void
   setMarker: (position: Position | null) => void
+  setTrailClick: (listener: (trailId: string) => void) => void
   showAll: () => void
   dispose: () => void
 }
@@ -42,6 +45,9 @@ const narrowInsets = { left: 0, top: 150, bottom: 290 }
 const largeMeshCells = 150_000
 const flightMs = 700
 const photoRefreshMs = 600
+/** Pixels around a trail that still count as a click on it. */
+const clickTolerance = { mouse: 6, touch: 16 }
+const dragPixels = 6
 
 function colourByHeight(positions: Float32Array, { minimum, maximum }: TerrainGrid): Float32Array {
   const colours = new Float32Array(positions.length)
@@ -129,7 +135,7 @@ export function createTerrainScene(container: HTMLElement, grid: TerrainGrid, pl
   model.add(new Mesh(geometry, material), new Mesh(wallGeometry, wallMaterial))
   scene.add(model)
 
-  const toLineObjects = (lines: TerrainLine[]) => lines.flatMap(({ lines: parts, colour, width, order, opacity = 1 }) => {
+  const toLineObjects = (lines: TerrainLine[]) => lines.flatMap(({ trailId, lines: parts, colour, width, order, opacity = 1 }) => {
     const segments: number[] = []
     for (const part of parts.flatMap((line) => drapeLine(grid, line, grid.cell * step * 0.25))) {
       for (let index = 3; index < part.length; index += 3) segments.push(...part.slice(index - 3, index + 3))
@@ -137,6 +143,7 @@ export function createTerrainScene(container: HTMLElement, grid: TerrainGrid, pl
     if (!segments.length) return []
     const line = new LineSegments2(new LineSegmentsGeometry().setPositions(segments), new LineMaterial({ color: colour, linewidth: width, depthWrite: false, transparent: opacity < 1, opacity }))
     line.renderOrder = order
+    line.userData.trailId = trailId
     return [line]
   })
   const removeLines = (objects: LineSegments2[]) => {
@@ -219,6 +226,45 @@ export function createTerrainScene(container: HTMLElement, grid: TerrainGrid, pl
   const observer = new ResizeObserver(resize)
   observer.observe(container)
 
+  // Trails are picked in screen space, so the tolerance is the same at every distance.
+  const raycaster = new Raycaster()
+  let selectedId: string | undefined
+  let onTrailClick: (trailId: string) => void = () => undefined
+  const trailAt = ({ clientX, clientY, pointerType }: PointerEvent): string | undefined => {
+    const { left, top, width, height } = renderer.domElement.getBoundingClientRect()
+    const toPixels = (point: Vector3) => {
+      const { x, y } = point.clone().project(camera)
+      return new Vector2((x + 1) / 2 * width, (1 - y) / 2 * height)
+    }
+    const pointer = new Vector2(clientX - left, clientY - top)
+    raycaster.params.Line2 = { threshold: 2 * (pointerType === 'mouse' ? clickTolerance.mouse : clickTolerance.touch) }
+    raycaster.setFromCamera(new Vector2(pointer.x / width * 2 - 1, 1 - pointer.y / height * 2), camera)
+    const eye = model.worldToLocal(camera.position.clone()).toArray()
+    const found = raycaster.intersectObjects(trailObjects, false)
+      .flatMap(({ object, pointOnLine }) => pointOnLine ? [{ id: object.userData.trailId as string, point: pointOnLine, distance: toPixels(pointOnLine).distanceTo(pointer) }] : [])
+      .sort((a, b) => a.distance - b.distance)
+      .filter(({ point }) => !isHidden(grid, model.worldToLocal(point.clone()).toArray(), eye))
+    // Where trails share a path, another click takes the next one.
+    return (found.find(({ id, distance }) => id !== selectedId && distance < found[0].distance + 2) ?? found[0])?.id
+  }
+  let pressed: { x: number; y: number } | null = null
+  let hover = 0
+  const press = (event: PointerEvent) => { pressed = event.isPrimary && event.button === 0 ? { x: event.clientX, y: event.clientY } : null }
+  const release = (event: PointerEvent) => {
+    const isClick = pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < dragPixels
+    pressed = null
+    const id = isClick ? trailAt(event) : undefined
+    if (id !== undefined && id !== selectedId) onTrailClick(id)
+  }
+  const move = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse' || event.buttons) return
+    cancelAnimationFrame(hover)
+    hover = requestAnimationFrame(() => container.classList.toggle('is-over-trail', trailAt(event) !== undefined))
+  }
+  renderer.domElement.addEventListener('pointerdown', press)
+  renderer.domElement.addEventListener('pointerup', release)
+  renderer.domElement.addEventListener('pointermove', move)
+
   const loading = new AbortController()
   let refresh = 0
   const showPhoto = () => {
@@ -256,6 +302,7 @@ export function createTerrainScene(container: HTMLElement, grid: TerrainGrid, pl
       removeLines(trailObjects)
       trailObjects = toLineObjects(lines)
       for (const line of trailObjects) model.add(line)
+      selectedId = selected && lines.at(-1)?.trailId
       labels.setPreferred(selected ?? [])
       const points = (selected ?? []).flatMap((line) => drapeLine(grid, line)).flat()
       selectedBox = points.length ? new Box3().setFromArray(points) : null
@@ -266,11 +313,14 @@ export function createTerrainScene(container: HTMLElement, grid: TerrainGrid, pl
       labels.setMarker(position)
       render()
     },
+    setTrailClick: (listener) => { onTrailClick = listener },
     showAll: () => lookAt(mainPart, true),
     dispose: () => {
       loading.abort()
       window.clearTimeout(refresh)
       cancelAnimationFrame(flight)
+      cancelAnimationFrame(hover)
+      container.classList.remove('is-over-trail')
       observer.disconnect()
       controls.dispose()
       labels.dispose()
